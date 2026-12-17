@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "pretty-md",
     "logo": "./assets/logo.svg",
-    "composerIcon": "./assets/logo.svg",
+    "composerIcon": "./assets/composer-icon.svg",
     "shortDescription": "Cozy Markdown & plan reader",
     "longDescription": "A comfortable Markdown reader for mobile and desktop. Attach a reader link below completed Plan-mode plans, including native Plan cards without files or projects. Open any content expressly requested as Markdown and requested lists, guides, checklists, comparisons, or itineraries. Trusted local Codex hooks can recover missing plan links.",
     "developerName": "pretty-md",

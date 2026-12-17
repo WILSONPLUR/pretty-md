@@ -84,9 +84,14 @@ test('plugin manifests wire trusted lifecycle events to the packaged hook', asyn
   const manifest = JSON.parse(await readFile(join(root, '.codex-plugin', 'plugin.json'), 'utf8'));
   assert.equal(manifest.name, 'pretty-md');
   assert.equal(manifest.interface.logo, './assets/logo.svg');
-  assert.equal(manifest.interface.composerIcon, './assets/logo.svg');
+  assert.equal(manifest.interface.composerIcon, './assets/composer-icon.svg');
   const icon = await readFile(join(root, 'assets', 'logo.svg'), 'utf8');
-  assert.match(icon, /viewBox="0 0 512 512"/);
+  const composerIcon = await readFile(join(root, 'assets', 'composer-icon.svg'), 'utf8');
+  assert.match(icon, /viewBox="0 0 64 64"/);
+  assert.match(composerIcon, /viewBox="0 0 32 32"/);
+  assert.doesNotMatch(icon + composerIcon, /data:image|xlink:href|<image/);
+  assert.match(composerIcon, /width="32" height="32"/);
+  assert.notEqual(icon, composerIcon);
   assert.ok(Buffer.byteLength(icon) <= 5 * 1024 * 1024);
   assert.equal(manifest.version, '0.4.13');
   assert.equal(manifest.hooks, './hooks/hooks.json');
