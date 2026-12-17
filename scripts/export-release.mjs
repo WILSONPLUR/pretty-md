@@ -8,7 +8,7 @@ if (repository.protocol !== 'https:' || repository.hostname !== 'github.com' || 
 const url = repository.href.replace(/\.git$/, '').replace(/\/$/, '');
 const target = resolve('output/github-release');
 try { await access(target); throw new Error(`Release directory already exists: ${target}`); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-const files = ['LICENSE', 'README.md', 'mcp.json', 'package.json', 'package-lock.json', 'agents', 'assets', 'hooks', 'skills', 'src', 'tests', 'docs'];
+const files = ['LICENSE', 'README.md', 'install.sh', 'mcp.json', 'package.json', 'package-lock.json', 'agents', 'assets', 'hooks', 'skills', 'src', 'tests', 'docs'];
 await mkdir(target, { recursive: true });
 for (const file of files) await cp(file, resolve(target, file), { recursive: true, filter: path => !basename(path).startsWith('.') && basename(path) !== 'node_modules' });
 await cp('.app.json', resolve(target, '.app.json'));

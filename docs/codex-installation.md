@@ -1,23 +1,59 @@
 # Install Pretty MD
 
-## New installation
+## New installation (one command · macOS, Linux, WSL)
+
+Requires **Git**, **Codex desktop**, and **Codex CLI 0.175.0+** (`codex` on PATH). Optional automatic hooks require **Node.js 22+**.
 
 ```sh
-git clone https://github.com/WILSONPLUR/pretty-md.git
-cd pretty-md
-codex plugin marketplace add .
+curl -fsSL https://raw.githubusercontent.com/WILSONPLUR/pretty-md/main/install.sh | bash
+```
+
+Inspect-first option:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/WILSONPLUR/pretty-md/main/install.sh -o install.sh
+less install.sh
+bash install.sh
+```
+
+Direct CLI commands (PowerShell, Fish, or manual install):
+
+```sh
+codex plugin marketplace add WILSONPLUR/pretty-md --ref main
 codex plugin add pretty-md@pretty-md-local
 ```
 
-Restart Codex. Open **Plugins → Pretty MD Local → pretty-md → Manage** and complete **Connect** when offered. Review hook trust if you want automatic plan links. Start a new chat and send:
+### Connect and verify in a fresh chat
+
+1. Restart Codex.
+2. Open **Plugins → Pretty MD Local → pretty-md → Apps** (or **Manage**) and complete **Connect** beside **pretty-md** so the row shows green **Connected**.
+3. Optional: review and approve **Hooks** from the plugin gear menu (requires Node.js 22+).
+4. Start a **fresh chat**, select **pretty-md**, and send:
 
 ```text
-@pretty-md render a short Markdown example
+Render # Hello world in Pretty MD and return the reader link.
 ```
 
-This is one package installation. Version 0.4.12 references the existing registered ChatGPT Sites app through `.app.json`; Sites supplies the hosted tools and account connection. The skills and local hooks stay in the GitHub package.
+Open the returned **[Open in Pretty MD]** link. Inline Markdown or a **Connected** badge alone does not confirm the rendering tool works.
 
-## Already installed
+This is one package installation. Pretty MD references the existing registered ChatGPT Sites app through `.app.json`; Sites supplies the hosted tools and account connection. The skills and local hooks stay in the GitHub package.
+
+## Already installed (update or migrate)
+
+### Git marketplace install
+
+Rerun the one-command installer above, or run:
+
+```sh
+codex plugin marketplace upgrade pretty-md-local
+codex plugin add pretty-md@pretty-md-local
+```
+
+`install.sh` inspects `codex plugin marketplace list --json` and upgrades only the matching `WILSONPLUR/pretty-md` Git marketplace before refreshing `pretty-md@pretty-md-local`.
+
+### Existing local clone
+
+If you previously installed from a local clone, `install.sh` leaves your clone and marketplace configuration intact. Update inside your existing clone:
 
 ```sh
 cd /path/to/pretty-md
@@ -25,7 +61,15 @@ git pull --ff-only
 codex plugin add pretty-md@pretty-md-local
 ```
 
-Restart Codex and start a new chat. Confirm the plugin reports version **0.4.12**. Codex loads an installed cache, so pulling alone is insufficient. Do not install another Pretty MD copy.
+Or migrate to the managed Git marketplace:
+
+```sh
+codex plugin marketplace remove pretty-md-local
+codex plugin marketplace add WILSONPLUR/pretty-md --ref main
+codex plugin add pretty-md@pretty-md-local
+```
+
+Restart Codex and run the fresh-chat render check in a new chat. Codex loads an installed cache, so pulling alone is insufficient. Do not install another Pretty MD copy.
 
 ## Hosted connection unavailable
 
