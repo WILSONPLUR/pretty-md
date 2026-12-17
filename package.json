@@ -1,9 +1,10 @@
 {
   "name": "pretty-md",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "private": true,
   "type": "module",
   "scripts": {
+    "assets:logo": "node scripts/export-logo-assets.mjs",
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
     "test": "node --test tests/*.test.mjs",
@@ -30,7 +31,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
-    "jsdom": "^26.1.0"
+    "jsdom": "^26.1.0",
+    "sharp": "0.35.6"
   },
   "overrides": {
     "@openai/mcp-extensions": {

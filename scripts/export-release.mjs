@@ -15,7 +15,7 @@ await cp('.app.json', resolve(target, '.app.json'));
 await mkdir(resolve(target, '.codex-plugin'));
 await cp('.codex-plugin/plugin.json', resolve(target, '.codex-plugin/plugin.json'));
 await mkdir(resolve(target, 'scripts'));
-for (const file of ['build.mjs', 'dev.mjs', 'browser-smoke.mjs', 'validate-artifact.mjs', 'preview-host.html', 'export-release.mjs', 'verify-codex-plugin.mjs']) await cp(`scripts/${file}`, resolve(target, 'scripts', file));
+for (const file of ['build.mjs', 'dev.mjs', 'browser-smoke.mjs', 'export-logo-assets.mjs', 'validate-artifact.mjs', 'preview-host.html', 'export-release.mjs', 'verify-codex-plugin.mjs']) await cp(`scripts/${file}`, resolve(target, 'scripts', file));
 await mkdir(resolve(target, '.agents/plugins'), { recursive: true });
 await cp('.agents/plugins/marketplace.json', resolve(target, '.agents/plugins/marketplace.json'));
 await mkdir(resolve(target, '.openai'), { recursive: true });

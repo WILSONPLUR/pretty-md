@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -82,18 +82,19 @@ test('plugin manifests wire trusted lifecycle events to the packaged hook', asyn
   assert.match(hooks.hooks.UserPromptSubmit[0].hooks[0].command, /markdown-write\.mjs" prompt$/);
 
   const manifest = JSON.parse(await readFile(join(root, '.codex-plugin', 'plugin.json'), 'utf8'));
+  const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   assert.equal(manifest.name, 'pretty-md');
   assert.equal(manifest.interface.logo, './assets/logo.svg');
-  assert.equal(manifest.interface.composerIcon, './assets/composer-icon.svg');
+  assert.equal(manifest.interface.composerIcon, './assets/logo.svg');
   const icon = await readFile(join(root, 'assets', 'logo.svg'), 'utf8');
-  const composerIcon = await readFile(join(root, 'assets', 'composer-icon.svg'), 'utf8');
-  assert.match(icon, /viewBox="0 0 64 64"/);
-  assert.match(composerIcon, /viewBox="0 0 32 32"/);
-  assert.doesNotMatch(icon + composerIcon, /data:image|xlink:href|<image/);
-  assert.match(composerIcon, /width="32" height="32"/);
-  assert.notEqual(icon, composerIcon);
+  assert.match(icon, /width="512" height="512" viewBox="0 0 512 512"/);
+  assert.match(icon, /<rect width="512" height="512" fill="white"\/>/);
+  assert.match(icon, /id="pattern0_1_6"/);
+  await assert.rejects(access(join(root, 'assets', 'composer-icon.svg')), { code: 'ENOENT' });
+  await assert.rejects(access(join(root, 'assets', 'logo-legacy.svg')), { code: 'ENOENT' });
   assert.ok(Buffer.byteLength(icon) <= 5 * 1024 * 1024);
-  assert.equal(manifest.version, '0.4.13');
+  assert.equal(manifest.version, '0.4.14');
+  assert.equal(pkg.version, manifest.version);
   assert.equal(manifest.hooks, './hooks/hooks.json');
   assert.match(manifest.description, /requested lists, guides, checklists/i);
   assert.match(manifest.description, /Plan.mode/i);

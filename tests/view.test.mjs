@@ -69,7 +69,9 @@ test('render returns an expiring link-access browser reader without echoing the 
   assert.match(page.headers.get('content-security-policy'), /script-src 'nonce-[^']+' 'self'/);
   const pageHtml = await page.text();
   assert.match(pageHtml, /Download original/);
-  assert.match(pageHtml, /src="\/assets\/logo-v3\.svg"/);
+  assert.match(pageHtml, /<link rel="icon" href="\/assets\/logo\.svg" type="image\/svg\+xml">/);
+  assert.match(pageHtml, /src="\/assets\/logo\.svg"/);
+  assert.doesNotMatch(pageHtml, /logo-v[1-4]\.svg|composer-icon\.svg|logo-legacy\.svg/);
   assert.doesNotMatch(pageHtml, /data:image\/svg\+xml;base64/);
   const initialMatch = pageHtml.match(/<script type="application\/json" id="initial-document">([^<]+)<\/script>/);
   assert.ok(initialMatch, 'GET /view/:id must embed initial document as inert JSON');

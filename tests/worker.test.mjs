@@ -23,7 +23,7 @@ test('discovery advertises the reader UI and keeps the current and legacy MCP co
   for (const version of ['2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28']) {
     const { result } = await (await request('initialize', { protocolVersion: version })).json();
     assert.equal(result.protocolVersion, version);
-    assert.equal(result.serverInfo.version, '0.4.13');
+    assert.equal(result.serverInfo.version, '0.4.14');
     assert.deepEqual(result.capabilities, { tools: {}, resources: {}, extensions: { 'io.modelcontextprotocol/skills': {} } });
     assert.match(result.instructions, /create, write, generate/i);
     assert.match(result.instructions, /even when the user does not name pretty-md/i);
@@ -98,7 +98,7 @@ test('authenticated render returns a reader URL and chat fallback remains availa
   assert.match(opened.content[0].text, /reader is ready/);
   assert.equal((await request('resources/read', { uri: 'ui://pretty-md/reader-v2' }, { authenticated: false })).status, 401);
   const health = await (await worker.fetch(new Request('https://pretty-md.example/health'))).json();
-  assert.equal(health.version, '0.4.13');
+  assert.equal(health.version, '0.4.14');
 });
 
 test('file entrypoint forwards an authorized host resource handle to the reader', async () => {

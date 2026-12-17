@@ -211,7 +211,7 @@ npm run validate
 npm run dev
 ```
 
-The local preview host runs at `http://127.0.0.1:4317`; the MCP endpoint is `/mcp`. Production exposes `POST /mcp`, `/health`, hashed immutable `/assets/*` bundles and logos, `/view/:id`, `/api/view/:id` (anonymous GET for new links; owner-authenticated PUT with version checks), and `POST /api/view/:id/revisions` (owner-authenticated revision snapshots). The embedded reader is a self-contained `text/html;profile=mcp-app` resource.
+The local preview host runs at `http://127.0.0.1:4317`; the MCP endpoint is `/mcp`. Production exposes `POST /mcp`, `/health`, hashed immutable `/assets/*` JS bundles, revalidated `/assets/logo.svg` (with uncached redirects from former versioned logo URLs), `/view/:id`, `/api/view/:id` (anonymous GET for new links; owner-authenticated PUT with version checks), and `POST /api/view/:id/revisions` (owner-authenticated revision snapshots). The embedded reader is a self-contained `text/html;profile=mcp-app` resource.
 
 The build emits the code-split standalone reader, self-contained embedded reader, and bundled Worker under `dist/`. Publish through the existing Sites source workflow while preserving `.openai/hosting.json`, project identity, audience, and canonical plugin identity.
 
