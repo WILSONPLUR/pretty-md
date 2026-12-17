@@ -10,6 +10,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   let draft = '';
   let resource;
   let latest;
+  let conflict = null;
   let editing = false;
   let busy = false;
   let skipRecovery = false;
@@ -21,7 +22,8 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   let revision = 0;
   let blockState = { index: -1, isHeading: false, sectionMode: false, canUp: false, canDown: false };
   const dirty = () => Boolean(saved && draft !== saved.markdown);
-  const writable = () => { const target = latest?.resource || resource; return Boolean(target?.writable && target?.etag); };
+  const currentTarget = () => conflict?.resource || latest?.resource || resource;
+  const writable = () => { const target = currentTarget(); return Boolean(target?.writable && target?.etag); };
   const message = (id, value = '') => { $(id).textContent = value; $(id).hidden = !value; };
   const clearRecovery = () => { try { window.sessionStorage.removeItem(storageKey); } catch {} };
 
@@ -58,25 +60,56 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     up.setAttribute('aria-label', blockState.sectionMode ? 'Move section up' : 'Move block up');
     down.setAttribute('aria-label', blockState.sectionMode ? 'Move section down' : 'Move block down');
   }
+  function updateConflictUi() {
+    const activeConflict = conflict || (latest && latest.document.markdown !== saved?.markdown ? latest : null);
+    const panel = $('conflict-panel');
+    const reloadBtn = $('conflict-reload');
+    const overwriteBtn = $('conflict-overwrite');
+    const saveOriginalBtn = $('save-original');
+    const previewEl = $('conflict-remote-preview');
+    const descEl = $('save-description');
+    if (!panel) return;
+    if (activeConflict) {
+      panel.hidden = false;
+      if (descEl) descEl.hidden = true;
+      if (previewEl) previewEl.value = activeConflict.document.markdown;
+      if (reloadBtn) { reloadBtn.hidden = false; reloadBtn.disabled = busy; }
+      if (overwriteBtn) {
+        overwriteBtn.hidden = false;
+        overwriteBtn.disabled = busy || hasAssets() || !Boolean(activeConflict.resource?.writable && activeConflict.resource?.etag);
+      }
+      if (saveOriginalBtn) { saveOriginalBtn.hidden = true; saveOriginalBtn.disabled = true; }
+    } else {
+      panel.hidden = true;
+      if (descEl) descEl.hidden = false;
+      if (previewEl) previewEl.value = '';
+      if (reloadBtn) reloadBtn.hidden = true;
+      if (overwriteBtn) overwriteBtn.hidden = true;
+      if (saveOriginalBtn) {
+        saveOriginalBtn.hidden = false;
+        saveOriginalBtn.disabled = busy || hasAssets() || !writable();
+      }
+    }
+  }
   function update() {
     $('edit-toggle').disabled = !saved;
     $('edit-toggle').setAttribute('aria-pressed', String(editing));
     $('edit-toggle').title = dirty() ? 'Edit Markdown · unsaved draft' : 'Edit Markdown';
-    $('edit-save').disabled = busy || (!dirty() && !latest) || !valid;
-    $('save-toolbar').hidden = !saved || !(editing || dirty() || latest || busy);
+    $('edit-save').disabled = busy || (!dirty() && !latest && !conflict) || !valid;
+    $('save-toolbar').hidden = !saved || !(editing || dirty() || latest || conflict || busy);
     $('edit-save').textContent = busy ? 'Saving…' : 'Save changes';
     $('edit-save').title = writable() ? 'Save changes to the original or download a copy' : hasAssets() ? 'Save a ZIP containing Markdown and uploaded images' : 'Save changes by downloading a Markdown copy';
     $('save-copy').textContent = hasAssets() ? 'Save as copy (ZIP)' : 'Save as copy';
-    $('edit-discard').disabled = busy || (!dirty() && !latest);
+    $('edit-discard').disabled = busy || (!dirty() && !latest && !conflict);
     rich?.editor.setEditable(!busy, false);
-    $('save-original').disabled = busy || hasAssets() || !writable();
-    const signInUrl = (latest?.resource || resource)?.signInUrl;
+    const signInUrl = currentTarget()?.signInUrl;
     $('save-signin').hidden = writable() || !signInUrl;
     if (signInUrl) $('save-signin-link').setAttribute('href', signInUrl);
     else $('save-signin-link').removeAttribute('href');
-    $('edit-status').textContent = busy ? 'Saving…' : dirty() ? 'Unsaved changes' : 'Markdown editor';
+    $('edit-status').textContent = busy ? 'Saving…' : (conflict || latest) ? 'Newer version available' : dirty() ? 'Unsaved changes' : 'Markdown editor';
     message('draft-notice', !editing && dirty() ? 'Unsaved changes · save your changes or choose Edit to continue.' : '');
     for (const id of ['save-copy', 'save-close']) $(id).disabled = busy;
+    updateConflictUi();
     syncBlockToolbar();
   }
   function preview() {
@@ -126,11 +159,22 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     saved = { ...document };
     resource = hostResource;
     latest = null;
-    draft = saved.markdown; assets = {}; savedAssets = {};
+    conflict = null;
+    draft = saved.markdown;
+    assets = {};
+    savedAssets = {};
     const sameSource = record && (resource ? record.uri === resource.uri : !record.uri && record.saved.filename === saved.filename && record.saved.markdown === saved.markdown);
     if (sameSource) {
-      draft = record.draft; assets = record.assets || {}; savedAssets = record.savedAssets || {};
-      if (resource && record.saved.markdown !== saved.markdown) latest = { document: saved, resource };
+      draft = record.draft;
+      assets = record.assets || {};
+      savedAssets = record.savedAssets || {};
+      if (resource && record.saved.markdown !== saved.markdown && draft !== saved.markdown) {
+        latest = { document: saved, resource };
+        conflict = latest;
+        // Recovery belongs to the baseline the draft was edited against. Keep
+        // that baseline across reloads; only permissions/version come from R2.
+        saved = { ...record.saved };
+      }
     }
     mount();
     persist();
@@ -149,27 +193,44 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     // Save notifications may arrive before the write response. Process them later.
     if (busy || dirty()) {
       latest = document.markdown !== saved.markdown ? { document, resource: hostResource } : null;
-      if (!latest) resource = hostResource;
+      if (latest) conflict = latest;
+      else { resource = hostResource; conflict = null; }
       update();
       return;
     }
     const wasEditing = editing;
-    saved = { ...document }; resource = hostResource; draft = saved.markdown; latest = null;
+    saved = { ...document };
+    resource = hostResource;
+    draft = saved.markdown;
+    latest = null;
+    conflict = null;
     mount();
-    onCommit(saved);
-    preview(); setMode(wasEditing);
-  }
-  function commit(document, hostResource = resource) {
-    ++revision;
-    saved = { ...document, assets }; draft = saved.markdown; resource = hostResource; latest = null;
-    mount();
-    savedAssets = { ...assets };
-    clearRecovery(); message('recovery-error');
     onCommit(saved);
     preview();
-    for (const id of ['save-dialog']) if ($(id).open) $(id).close();
-    setMode(false);
-    $('edit-toggle').focus();
+    setMode(wasEditing);
+  }
+  function commit(document, hostResource = resource, { closeDialogs = true, exitEdit = true } = {}) {
+    ++revision;
+    saved = { ...document, assets };
+    draft = saved.markdown;
+    resource = hostResource;
+    latest = null;
+    conflict = null;
+    mount();
+    savedAssets = { ...assets };
+    clearRecovery();
+    message('recovery-error');
+    onCommit(saved);
+    preview();
+    if (closeDialogs) {
+      for (const id of ['save-dialog']) if ($(id).open) $(id).close();
+    }
+    if (exitEdit) {
+      setMode(false);
+      $('edit-toggle').focus();
+    } else {
+      update();
+    }
   }
   async function exportCopy() {
     if (busy) return;
@@ -190,37 +251,57 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     }
     finally { busy = false; update(); }
   }
-  async function writeOriginal() {
-    if (busy || !writable() || hasAssets()) return;
-    let target = latest?.resource || resource;
-    busy = true; update();
+  async function writeOriginal({ allowOverwrite = false, closeDialogs = true, exitEdit = true, silentToast = false } = {}) {
+    if (busy || hasAssets()) return false;
+    const activeConflict = conflict || (latest && latest.document.markdown !== saved?.markdown ? latest : null);
+    if (activeConflict && !allowOverwrite) {
+      conflict = activeConflict;
+      message('save-error');
+      update();
+      if (!$('save-dialog').open) $('save-dialog').showModal();
+      return false;
+    }
+    const target = allowOverwrite && activeConflict ? activeConflict.resource : resource;
+    if (!target?.writable || !target?.etag) {
+      message('save-error', 'The original is no longer writable. Save as copy to keep your changes.');
+      update();
+      return false;
+    }
+    busy = true;
+    message('save-error');
+    update();
     let queuedUpdate;
     try {
       validateMarkdown(draft);
-      // Save applies the user's visible draft. Refresh version preconditions and
-      // retry automatically; never ask the user to compare Markdown sources.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (!target?.writable || !target.etag || target.uri !== resource?.uri) throw new Error('The original is no longer writable. Save as copy to keep your changes.');
-        const result = await target.write({ text: draft, ifMatch: target.etag });
-        if (result.outcome === 'conflict') {
-          const fresh = await target.read();
-          if (fresh.resource?.uri !== resource?.uri) throw new Error('Unable to refresh the original. Your draft is kept.');
-          latest = fresh; target = fresh.resource;
-          if (fresh.document.markdown === draft) {
-            commit({ markdown: draft, filename: saved.filename }, target);
-            toast('Changes saved.'); return;
-          }
-          continue;
+      if (target.uri !== resource?.uri) throw new Error('The original is no longer writable. Save as copy to keep your changes.');
+      const result = await target.write({ text: draft, ifMatch: target.etag });
+      if (result.outcome === 'conflict') {
+        const fresh = await target.read();
+        if (fresh.resource?.uri !== resource?.uri) throw new Error('Unable to refresh the original. Your draft is kept.');
+        if (fresh.document.markdown === draft) {
+          commit({ markdown: draft, filename: saved.filename }, fresh.resource, { closeDialogs, exitEdit });
+          if (!silentToast) toast('Changes saved.');
+          return true;
         }
-        if (result.outcome === 'too-large') throw new Error(`The host allows files up to ${result.maxBytes.toLocaleString()} bytes. Save as copy or shorten the draft.`);
-        if (result.outcome !== 'saved') throw new Error('The host did not confirm the save. Your draft is still available.');
-        if (latest && latest.resource.etag !== target.etag && latest.resource.etag !== result.etag) queuedUpdate = latest;
-        commit({ markdown: draft, filename: saved.filename }, { ...target, etag: result.etag });
-        toast('Changes saved.'); return;
+        latest = fresh;
+        conflict = fresh;
+        if (!fresh.resource?.writable || !fresh.resource?.etag) {
+          message('save-error', 'The original changed and is no longer writable. Reload latest or Save as copy to keep your draft.');
+        } else {
+          message('save-error');
+        }
+        if (!$('save-dialog').open) $('save-dialog').showModal();
+        return false;
       }
-      throw new Error('The document is still changing. Try Save again in a moment; your draft is kept.');
+      if (result.outcome === 'too-large') throw new Error(`The host allows files up to ${result.maxBytes.toLocaleString()} bytes. Save as copy or shorten the draft.`);
+      if (result.outcome !== 'saved') throw new Error('The host did not confirm the save. Your draft is still available.');
+      if (latest && latest.resource.etag !== target.etag && latest.resource.etag !== result.etag) queuedUpdate = latest;
+      commit({ markdown: draft, filename: saved.filename }, { ...target, etag: result.etag }, { closeDialogs, exitEdit });
+      if (!silentToast) toast('Changes saved.');
+      return true;
     } catch (error) {
       message('save-error', `Unable to save: ${error.message}`);
+      return false;
     } finally {
       busy = false;
       if (queuedUpdate) externalUpdate(queuedUpdate.document, queuedUpdate.resource);
@@ -228,10 +309,12 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     }
   }
   function save() {
-    if ((!dirty() && !latest) || busy) return;
+    if ((!dirty() && !latest && !conflict) || busy) return;
     preview();
     if (!valid) return;
+    if (latest && latest.document.markdown !== saved?.markdown) conflict = latest;
     message('save-error', hasAssets() ? 'Uploaded images stay on this device. Save as copy downloads a ZIP containing the Markdown and images.' : !writable() ? 'Saving to the original is unavailable. Save as copy downloads the edited Markdown to your device.' : '');
+    update();
     $('save-dialog').showModal();
   }
   $('edit-toggle').addEventListener('click', () => setMode(!editing));
@@ -288,11 +371,19 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   $('edit-save').addEventListener('click', save);
   $('edit-discard').addEventListener('click', () => {
     if (!window.confirm('Discard your unsaved changes?')) return;
-    if (latest) commit(latest.document, latest.resource);
+    const remote = conflict || latest;
+    if (remote) commit(remote.document, remote.resource);
     else { assets = { ...savedAssets }; commit(saved); }
   });
   $('save-copy').addEventListener('click', exportCopy);
-  $('save-original').addEventListener('click', () => writeOriginal());
+  $('save-original').addEventListener('click', () => writeOriginal({ allowOverwrite: false }));
+  $('conflict-reload')?.addEventListener('click', () => {
+    const remote = conflict || latest;
+    if (!remote || busy) return;
+    commit(remote.document, remote.resource);
+    toast('Loaded the latest version.');
+  });
+  $('conflict-overwrite')?.addEventListener('click', () => writeOriginal({ allowOverwrite: true }));
   for (const [dialog, close] of [['save-dialog', 'save-close']]) {
     $(close).addEventListener('click', () => $(dialog).close());
     $(dialog).addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
@@ -311,6 +402,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     isDirty: dirty, isEditing: () => editing, resourceUri: () => resource?.uri,
     revision: () => revision,
     richEditor: () => rich.editor,
+    hasConflict: () => Boolean(conflict),
     richDocument: () => rich,
     draftMarkdown: () => draft,
     download: exportCopy,

@@ -108,10 +108,15 @@
   </form></dialog>
   <dialog id="save-dialog" aria-labelledby="save-title">
     <div class="dialog-heading"><h2 id="save-title">Save changes</h2><button class="icon-button" id="save-close" aria-label="Keep editing">×</button></div>
-    <p>Save original updates the hosted document when you have permission. Save as copy downloads the edited document to your device.</p>
+    <p id="save-description">Save original updates the hosted document when you have permission. Save as copy downloads the edited document to your device.</p>
+    <div class="conflict-panel" id="conflict-panel" hidden>
+      <p id="conflict-message" role="status">A newer version of this document was saved elsewhere. Your draft is preserved. Review the latest version below, then choose Reload latest, Save as copy, or Overwrite with my draft.</p>
+      <label for="conflict-remote-preview">Latest saved version</label>
+      <textarea id="conflict-remote-preview" readonly spellcheck="false"></textarea>
+    </div>
     <p id="save-error" role="status" hidden></p>
     <p id="save-signin" hidden><a id="save-signin-link" target="_top">Sign in to save original</a></p>
-    <div class="save-actions"><button class="secondary-button" id="save-copy">Save as copy</button><button class="primary-button" id="save-original">Save original</button></div>
+    <div class="save-actions"><button class="secondary-button" id="conflict-reload" hidden>Reload latest</button><button class="secondary-button" id="save-copy">Save as copy</button><button class="primary-button" id="conflict-overwrite" hidden>Overwrite with my draft</button><button class="primary-button" id="save-original">Save original</button></div>
   </dialog>
   <script>/* APP_SCRIPT */</script>
 </body>

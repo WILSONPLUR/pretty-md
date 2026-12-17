@@ -413,3 +413,6 @@ dialog textarea { height: 260px; max-height: 45dvh; resize: vertical; font: 13px
 @media print {
   .block-handle-bar, .block-drop-indicator { display: none !important; }
 }
+.conflict-panel { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.conflict-panel p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.conflict-panel textarea { height: 150px; margin-top: 4px; }
