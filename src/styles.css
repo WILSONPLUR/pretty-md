@@ -391,3 +391,25 @@ dialog textarea { height: 260px; max-height: 45dvh; resize: vertical; font: 13px
 .inline-document li[data-checked] p { margin: 4px 0; }
 .inline-document img { max-width: 100%; max-height: 480px; object-fit: contain; }
 .inline-document .ProseMirror-gapcursor { display: none; }
+
+/* Block reordering drag handles, drop indicators, and tap-friendly controls */
+.block-reorder-tools { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
+.block-reorder-tools button[aria-pressed="true"], .block-handle-btn.active { background: var(--accent); color: var(--accent-text); }
+#editor-canvas.has-block-handles { position: relative; }
+.block-handle-bar { position: absolute; right: calc(100% + 12px); top: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; z-index: 6; }
+.block-handle-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; line-height: 1; }
+.block-handle-btn:hover:not(:disabled), .block-handle-btn:focus-visible { color: var(--text); background: var(--hover); }
+.drag-handle { cursor: grab; touch-action: none; font-weight: 700; letter-spacing: -1px; }
+#editor-canvas.is-reordering .drag-handle { cursor: grabbing; }
+.block-section-toggle { font-size: 11px; white-space: nowrap; }
+.inline-document > .is-dragging-block { opacity: .45; outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 4px; }
+.block-drop-indicator { position: absolute; left: 0; right: 0; height: 3px; border-radius: 3px; background: var(--accent); pointer-events: none; z-index: 8; transform: translateY(-1.5px); }
+@media (max-width: 980px) {
+  .block-handle-bar { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .block-reorder-tools button, .block-handle-btn { min-width: 44px; min-height: 44px; padding: 6px 10px; }
+}
+@media print {
+  .block-handle-bar, .block-drop-indicator { display: none !important; }
+}

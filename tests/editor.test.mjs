@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { createEditor } from '../src/editor.js';
 import { MAX_BYTES } from '../src/markdown.js';
+import { Marked } from 'marked';
 
 const template = await readFile(new URL('../src/reader.html', import.meta.url), 'utf8');
 const flush = () => new Promise(setImmediate);
@@ -284,4 +285,166 @@ test('automatic retry does not write after original permissions are revoked', as
   s.editor.load(s.doc, resource); s.type('# Draft'); s.$('edit-save').click(); s.$('save-original').click(); await flush();
   assert.equal(writes, 1); assert.equal(s.editor.isDirty(), true);
   assert.match(s.$('save-error').textContent, /no longer writable/);
+});
+
+test('block reordering moves headings alone by default and full sections in Move section mode in one undoable transaction', async (t) => {
+  const markdown = [
+    '# Plan',
+    '',
+    '## Section A',
+    '',
+    'Para A  **exact**',
+    '',
+    '### Sub A1',
+    '',
+    '- item 1',
+    '- item 2',
+    '',
+    '## Section B',
+    '',
+    '| Col1 | Col2 |',
+    '| --- | --- |',
+    '| x | y |',
+    '',
+    '```js',
+    'const ok = 1;',
+    '```',
+    '',
+    '<!-- protected note -->',
+  ].join('\n');
+  const s = setup(t, { markdown });
+  s.editor.load(s.doc);
+  await s.editor.setMode(true);
+  const rich = s.editor.richDocument();
+  const e = rich.editor;
+
+  // Move heading "## Section A" alone down (default mode = block): moves ONLY heading past Para A
+  assert.equal(rich.moveBlockOrSection(1, 1, 'block'), true);
+  assert.equal(
+    s.editor.draftMarkdown(),
+    '# Plan\n\nPara A  **exact**\n\n## Section A\n\n### Sub A1\n\n- item 1\n- item 2\n\n## Section B\n\n| Col1 | Col2 |\n| --- | --- |\n| x | y |\n\n```js\nconst ok = 1;\n```\n\n<!-- protected note -->',
+  );
+  // Single undo restores byte-exact original (including missing final newline and double space!)
+  e.commands.undo();
+  assert.equal(s.editor.draftMarkdown(), markdown);
+  assert.equal(s.editor.isDirty(), false);
+
+  // Move section "## Section B" (includes table, code block, protected block) up above "## Section A"
+  const sectionBIdx = 5;
+  assert.equal(rich.moveBlockOrSection(sectionBIdx, -1, 'section'), true);
+  const reordered = s.editor.draftMarkdown();
+  assert.equal(
+    reordered,
+    '# Plan\n\n## Section B\n\n| Col1 | Col2 |\n| --- | --- |\n| x | y |\n\n```js\nconst ok = 1;\n```\n\n<!-- protected note -->\n\n## Section A\n\nPara A  **exact**\n\n### Sub A1\n\n- item 1\n- item 2',
+  );
+  // Single undo restores exact original; redo reapplies exact move
+  e.commands.undo();
+  assert.equal(s.editor.draftMarkdown(), markdown);
+  assert.equal(s.editor.isDirty(), false);
+  e.commands.redo();
+  assert.equal(s.editor.draftMarkdown(), reordered);
+});
+
+test('block reordering preserves CRLF, missing final newlines, duplicate headings, protected blocks, and Escape cancels drag', async (t) => {
+  const markdown = '## Repeat\r\n\r\nFirst body\r\n\r\n## Repeat\r\n\r\n<!-- raw html -->';
+  const s = setup(t, { markdown });
+  s.editor.load(s.doc);
+  await s.editor.setMode(true);
+  const rich = s.editor.richDocument();
+
+  // Move protected block (last block, index 3) up above second "## Repeat" (index 2)
+  assert.equal(rich.moveBlockOrSection(3, -1, 'block'), true);
+  assert.equal(s.editor.draftMarkdown(), '## Repeat\r\n\r\nFirst body\r\n\r\n<!-- raw html -->\r\n\r\n## Repeat');
+
+  // Undo restores exact CRLF without trailing newline
+  rich.editor.commands.undo();
+  assert.equal(s.editor.draftMarkdown(), markdown);
+
+  // Tap-friendly toolbar buttons move active block and toggle Move section on headings
+  assert.equal(s.$('move-section-toggle').hidden, false, 'cursor starts on heading so Move section is visible');
+  s.$('move-section-toggle').click();
+  assert.equal(s.$('move-section-toggle').getAttribute('aria-pressed'), 'true');
+  s.$('move-block-down').click();
+  assert.equal(s.editor.draftMarkdown(), '## Repeat\r\n\r\n<!-- raw html -->\r\n\r\n## Repeat\r\n\r\nFirst body');
+
+  // Escape cancels an in-progress pointer drag without changing the document
+  const beforeDrag = s.editor.draftMarkdown();
+  const dragHandle = s.$('editor-canvas').querySelector('.drag-handle');
+  dragHandle.dispatchEvent(new s.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientY: 10 }));
+  assert.equal(rich.handles.isDragging(), true);
+  s.window.document.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(rich.handles.isDragging(), false);
+  assert.equal(s.editor.draftMarkdown(), beforeDrag);
+});
+
+test('moving an EOF-terminated HTML block cannot consume the following heading', async (t) => {
+  for (const raw of ['<!-- unfinished comment', '<pre>unfinished raw block', '<script>untrusted text', '<?unfinished', '<![CDATA[unfinished', '<!DOCTYPE unfinished']) {
+    const s = setup(t, { markdown: `# Heading\n\n${raw}` });
+    s.editor.load(s.doc); await s.editor.setMode(true);
+    s.editor.richDocument().moveBlockOrSection(1, -1);
+    const tokens = new Marked().lexer(s.editor.draftMarkdown()).filter(token => token.type !== 'space');
+    assert.equal(tokens.at(-1).type, 'heading', raw);
+    assert.equal(tokens.at(-1).text, 'Heading', raw);
+    s.editor.richEditor().commands.undo();
+    assert.equal(s.editor.draftMarkdown(), s.doc.markdown);
+  }
+});
+
+test('moving an unterminated fence closes it at the new boundary without consuming following blocks', async (t) => {
+  for (const newline of ['\n', '\r\n']) {
+    const markdown = ['# Heading', '', '~~~~js', 'const a = 1;'].join(newline);
+    const s = setup(t, { markdown });
+    s.editor.load(s.doc); await s.editor.setMode(true);
+    const rich = s.editor.richDocument();
+    rich.moveBlockOrSection(1, -1);
+    const moved = s.editor.draftMarkdown();
+    const tokens = new Marked().lexer(moved).filter(token => token.type !== 'space');
+    assert.deepEqual(tokens.map(token => token.type), ['code', 'heading']);
+    assert.equal(tokens[0].text, 'const a = 1;');
+    assert.equal(tokens[1].text, 'Heading');
+    assert.equal(moved.endsWith(newline), false);
+    if (newline === '\r\n') assert.equal(moved.replaceAll('\r\n', '').includes('\n'), false);
+    rich.editor.commands.undo();
+    assert.equal(s.editor.draftMarkdown(), markdown);
+    rich.editor.commands.redo();
+    assert.equal(s.editor.draftMarkdown(), moved);
+  }
+});
+
+test('adjacent lists remain separate units through a move, save, and editor reload', async (t) => {
+  for (const items of [['- first', '- second'], ['1. first', '1. second'], ['- [ ] first', '- [x] second']]) {
+    const markdown = `${items[0]}\n\n# Divider\n\n${items[1]}`;
+    const s = setup(t, { markdown });
+    s.editor.load(s.doc); await s.editor.setMode(true);
+    s.editor.richDocument().moveBlockOrSection(1, 1);
+    const moved = s.editor.draftMarkdown();
+    const tokens = new Marked().lexer(moved).filter(token => !['space', 'html'].includes(token.type));
+    assert.deepEqual(tokens.map(token => token.type), ['list', 'list', 'heading']);
+    assert.equal(tokens[0].items.length, 1);
+    assert.equal(tokens[1].items.length, 1);
+    s.editor.load({ ...s.doc, markdown: moved }); await s.editor.setMode(true);
+    assert.equal(s.editor.richEditor().state.doc.childCount, 3, 'separator must not add an editor block');
+    assert.equal(s.editor.draftMarkdown(), moved);
+  }
+});
+
+test('closing a moved EOF fence preserves trailing code whitespace', async (t) => {
+  const markdown = '# Heading\r\n\r\n```js\r\nconst a = 1;\r\n\r\n  ';
+  const lexer = new Marked();
+  const code = lexer.lexer(markdown).find(token => token.type === 'code').text;
+  const s = setup(t, { markdown });
+  s.editor.load(s.doc); await s.editor.setMode(true);
+  s.editor.richDocument().moveBlockOrSection(1, -1);
+  const moved = lexer.lexer(s.editor.draftMarkdown());
+  assert.equal(moved.find(token => token.type === 'code').text, code);
+  assert.equal(moved.at(-1).type, 'heading');
+  s.editor.richEditor().commands.undo();
+  assert.equal(s.editor.draftMarkdown(), markdown);
+});
+
+test('moving fence-like paragraph text does not invent a closing code fence', async (t) => {
+  const s = setup(t, { markdown: '# Heading\n\n```a`b' });
+  s.editor.load(s.doc); await s.editor.setMode(true);
+  s.editor.richDocument().moveBlockOrSection(1, -1);
+  assert.equal(s.editor.draftMarkdown(), '```a`b\n\n# Heading');
 });

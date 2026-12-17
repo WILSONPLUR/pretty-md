@@ -19,6 +19,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   const hasAssets = () => Object.keys(assets).some(path => draft.includes(path));
   let valid = true;
   let revision = 0;
+  let blockState = { index: -1, isHeading: false, sectionMode: false, canUp: false, canDown: false };
   const dirty = () => Boolean(saved && draft !== saved.markdown);
   const writable = () => { const target = latest?.resource || resource; return Boolean(target?.writable && target?.etag); };
   const message = (id, value = '') => { $(id).textContent = value; $(id).hidden = !value; };
@@ -43,6 +44,20 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
       return record;
     } catch { return null; }
   }
+  function syncBlockToolbar() {
+    const up = $('move-block-up');
+    const down = $('move-block-down');
+    const sec = $('move-section-toggle');
+    if (!up || !down || !sec) return;
+    const disabled = !editing || !rich || busy;
+    up.disabled = disabled || !blockState.canUp;
+    down.disabled = disabled || !blockState.canDown;
+    sec.hidden = !blockState.isHeading;
+    sec.disabled = disabled;
+    sec.setAttribute('aria-pressed', String(Boolean(blockState.isHeading && blockState.sectionMode)));
+    up.setAttribute('aria-label', blockState.sectionMode ? 'Move section up' : 'Move block up');
+    down.setAttribute('aria-label', blockState.sectionMode ? 'Move section down' : 'Move block down');
+  }
   function update() {
     $('edit-toggle').disabled = !saved;
     $('edit-toggle').setAttribute('aria-pressed', String(editing));
@@ -62,6 +77,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     $('edit-status').textContent = busy ? 'Saving…' : dirty() ? 'Unsaved changes' : 'Markdown editor';
     message('draft-notice', !editing && dirty() ? 'Unsaved changes · save your changes or choose Edit to continue.' : '');
     for (const id of ['save-copy', 'save-close']) $(id).disabled = busy;
+    syncBlockToolbar();
   }
   function preview() {
     try { validateMarkdown(draft); valid = true; message('edit-error'); }
@@ -70,10 +86,27 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   }
   function mount() {
     rich?.destroy();
-    rich = createRichDocument({ element: $('inline-editor'), markdown: draft, assets,
-      onChange(value) { ++revision; draft = value; persist(); preview(); onDraft?.({ ...saved, markdown: draft, assets }); },
+    rich = createRichDocument({
+      element: $('inline-editor'),
+      handleContainer: $('editor-canvas') || $('inline-editor'),
+      scrollArea: $('scroll-area'),
+      markdown: draft,
+      assets,
+      onChange(value) {
+        ++revision;
+        draft = value;
+        persist();
+        preview();
+        onDraft?.({ ...saved, markdown: draft, assets });
+      },
       onSelection(editor) { $('table-tools').hidden = !editor.isActive('table'); },
+      onBlockState(nextState) {
+        blockState = nextState;
+        syncBlockToolbar();
+      },
     });
+    rich.editor.setEditable(!busy, false);
+    return rich;
   }
   function setMode(value) {
     if (!value && editing && !valid) { toast('Shorten the draft before leaving Edit mode. Your changes are kept.'); return; }
@@ -81,6 +114,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     $('editor').hidden = !editing;
     onMode(editing);
     $('inline-editor').hidden = !editing;
+    $('editor-canvas').hidden = !editing;
     if (editing) { preview(); rich?.editor.commands.focus(undefined, { scrollIntoView: false }); }
     if (saved) onDraft?.({ ...saved, markdown: draft, assets });
     update();
@@ -225,6 +259,9 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     if (command === 'heading') chain.toggleHeading({ level: 2 }).run();
     else chain[command]().run();
   });
+  $('move-block-up')?.addEventListener('click', () => { if (rich && !busy) rich.handles?.moveActive(-1); });
+  $('move-block-down')?.addEventListener('click', () => { if (rich && !busy) rich.handles?.moveActive(1); });
+  $('move-section-toggle')?.addEventListener('click', () => { if (rich && !busy) rich.handles?.setSectionMode(!rich.handles.isSectionMode()); });
   $('inline-editor').addEventListener('dblclick', () => { if (rich?.editor.isActive('image')) imageDialog(); });
   $('image-close').addEventListener('click', () => $('image-dialog').close());
   $('image-remove').addEventListener('click', () => { rich.editor.chain().focus().deleteSelection().run(); $('image-dialog').close(); });
@@ -274,6 +311,8 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     isDirty: dirty, isEditing: () => editing, resourceUri: () => resource?.uri,
     revision: () => revision,
     richEditor: () => rich.editor,
+    richDocument: () => rich,
+    draftMarkdown: () => draft,
     download: exportCopy,
     dispose() { rich?.destroy(); window.removeEventListener('beforeunload', beforeUnload); },
   };

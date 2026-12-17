@@ -19,6 +19,8 @@ function reader(t, { drawer = false, dark = false, standalone } = {}) {
     pretendToBeVisual: true,
     beforeParse(window) {
       window.TextEncoder = TextEncoder;
+      window.Range.prototype.getClientRects = () => [];
+      window.Range.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0 });
       if (standalone) {
         window.fetch = async (uri, options) => {
           requests.push({ uri, options });

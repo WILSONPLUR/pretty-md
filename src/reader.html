@@ -44,6 +44,7 @@
           <button data-command="heading" title="Heading" aria-label="Heading">H2</button><button data-command="toggleBulletList" title="Bullet list" aria-label="Bullet list">• List</button><button data-command="toggleOrderedList" title="Numbered list" aria-label="Numbered list">1. List</button><button data-command="toggleCodeBlock" title="Code block" aria-label="Code block">Code</button>
           <button data-command="undo" title="Undo" aria-label="Undo">↶</button><button data-command="redo" title="Redo" aria-label="Redo">↷</button>
           <button data-command="link" title="Edit link" aria-label="Edit link">Link</button><button data-command="image" title="Insert or replace image" aria-label="Insert or replace image">Image</button>
+          <span class="block-reorder-tools" id="block-reorder-tools"><button type="button" id="move-block-up" title="Move block up (Alt+↑)" aria-label="Move block up" disabled>↑ Up</button><button type="button" id="move-block-down" title="Move block down (Alt+↓)" aria-label="Move block down" disabled>↓ Down</button><button type="button" id="move-section-toggle" aria-pressed="false" title="Move heading together with its section contents" hidden>Move section</button></span>
           <span id="table-tools" hidden><button data-command="addRowAfter">+ Row</button><button data-command="deleteRow">− Row</button><button data-command="addColumnAfter">+ Column</button><button data-command="deleteColumn">− Column</button></span>
         </div>
       </section>
@@ -68,7 +69,7 @@
           <p class="source-label" id="source-label" hidden>Markdown source</p>
           <h1 class="document-title" id="document-title" hidden></h1>
           <article class="prose" id="document" tabindex="-1"></article>
-          <div id="inline-editor" hidden></div>
+          <div class="editor-canvas" id="editor-canvas" hidden><div id="inline-editor" hidden></div></div>
           <pre class="source-view" id="source" hidden tabindex="0" aria-label="Markdown source"></pre>
         </div>
       </div>
