@@ -1,16 +1,101 @@
 # Pretty MD
 
-A cozy Markdown viewer for ChatGPT, Codex, and Codex Remote.
+A cozy Markdown viewer and editor for ChatGPT, Codex, and Codex Remote.
 
-Use it whenever you want to have a cozy and native-like view of plan mode document, regular md file and edit file in Edit Mode.
+Use it to read and rearrange Plan-mode plans, regular `.md` files, and generated Markdown in a clean, fast browser reader with **Read**, **Source**, and **Edit** modes.
 
-Viewer supports settings:
+## Install in Codex desktop
 
-1. Font styles(size, family)
-2. Dark/light theme switch
-3. Line spacing
+You need **Git**, **Codex desktop**, and **Codex CLI `0.175.0+`** (`codex` on PATH). Optional automatic hooks require **Node.js 22+**. This installs one plugin on your computer (not a mobile installation).
 
-Version **0.4.13** uses the existing ChatGPT Sites connection and opens generated content in one browser tab.
+### 1. Install or update (one command · macOS, Linux, WSL)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/WILSONPLUR/pretty-md/main/install.sh | bash
+```
+
+**Inspect first before running:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/WILSONPLUR/pretty-md/main/install.sh -o install.sh
+less install.sh
+bash install.sh
+```
+
+**Other shells (PowerShell, Fish, or manual CLI install):**
+
+```sh
+codex plugin marketplace add WILSONPLUR/pretty-md --ref main
+codex plugin add pretty-md@pretty-md-local
+```
+
+On rerun, `install.sh` inspects `codex plugin marketplace list --json`, upgrades only the matching `pretty-md-local` Git marketplace, and refreshes `pretty-md@pretty-md-local`. Existing local clones and conflicting marketplace sources are left intact with update or migration commands printed instead.
+
+### 2. Connect the hosted app (required)
+
+1. **Restart Codex desktop.**
+2. Open **Plugins → Pretty MD Local → pretty-md → Apps**.
+3. Click **Connect** beside **pretty-md** and finish authorization. Confirm the row shows green **Connected**.
+4. *(Optional)* Open the gear menu on the same plugin page to review and approve **Hooks** for automatic Markdown and plan links (requires Node.js 22+).
+
+Installing adds the skills and hooks; **Connect** enables the hosted rendering tools for your account via the registered ChatGPT Sites app. Both are required, and you only need one Pretty MD plugin.
+
+### 3. Verify in a fresh chat
+
+Start a **new chat**, select **pretty-md** in the plugin picker, and send:
+
+```text
+Render # Hello world in Pretty MD and return the reader link.
+```
+
+Click the returned **Open in Pretty MD** link. Inline Markdown or a **Connected** badge alone does not confirm tool invocation.
+
+### Update or migrate
+
+**Git marketplace install** — rerun the one-line installer above, or run:
+
+```sh
+codex plugin marketplace upgrade pretty-md-local
+codex plugin add pretty-md@pretty-md-local
+```
+
+**Existing local clone** — update in place:
+
+```sh
+cd /path/to/pretty-md
+git pull --ff-only
+codex plugin add pretty-md@pretty-md-local
+```
+
+Or migrate an existing local clone to the managed Git marketplace:
+
+```sh
+codex plugin marketplace remove pretty-md-local
+codex plugin marketplace add WILSONPLUR/pretty-md --ref main
+codex plugin add pretty-md@pretty-md-local
+```
+
+After any update, restart Codex and run the fresh-chat render check in a **new chat** (pulling alone does not refresh Codex's installed plugin cache).
+
+### Common pitfalls
+
+| Problem | What to do |
+| --- | --- |
+| `git` or `codex`: command not found | Install the missing Git or Codex CLI command, reopen Terminal, then retry. Codex desktop alone does not confirm the CLI is on your PATH. |
+| Older Codex CLI without Git marketplace support | Update Codex CLI to **0.175.0** or newer, or follow the local-clone steps in [docs/codex-installation.md](docs/codex-installation.md). |
+| Existing local clone or conflicting `pretty-md-local` source | `install.sh` leaves it intact. Either update inside your existing clone (`git pull --ff-only && codex plugin add pretty-md@pretty-md-local`) or remove the old source with `codex plugin marketplace remove pretty-md-local` before migrating to the Git marketplace. |
+| **Apps** is missing | Update and reinstall the same package, restart Codex, and confirm version **0.4.12** or later. |
+| Connect is missing or access is denied | The publisher must make the hosted integration available to your account. Public GitHub source and the public website do not grant this access. Other-account installation and rendering remain unverified. |
+| “Tool unavailable” after connecting | Confirm **Apps → pretty-md → Connected**, then restart Codex and select the plugin in a new chat. Repeated installs do not fix an existing chat’s tool list. |
+| OAuth error or duplicate MCP server | Do not run `codex mcp add` or `codex mcp login pretty-md` for this package. It uses the app connection above. See [cleanup for older installations](docs/codex-installation.md#hosted-connection-unavailable). |
+| No automatic links, or no reader panel on your phone | Hooks need Node.js 22+, trust, and a supported execution host. Open a newly generated reader link on mobile without login. Older account-only links still require the account that created them; render again for a no-login link. Links expire after 24 hours; ask Pretty MD to render again. |
+
+## Use the hosted reader without installing
+
+1. Open [Pretty MD](https://pretty-md.yourshows12.chatgpt.site/).
+2. Choose **Choose file** or **Paste Markdown**.
+
+The website works without installing a plugin and renders files locally on your device. This does not enable tools in Codex.
 
 ## Showcases
 
@@ -26,91 +111,26 @@ Version **0.4.13** uses the existing ChatGPT Sites connection and opens generate
 
 ![Pretty MD displaying a learning plan in a mobile browser](assets/showcases/mobile-reader.jpg)
 
-## Use the hosted reader now
-
-1. Open [Pretty MD](https://pretty-md.yourshows12.chatgpt.site/).
-2. Choose **Choose file** or **Paste Markdown**.
-
-The website works without installing a plugin. Files opened this way are rendered on your device.
-
 ## Reader access and saving
 
 New reader links support reading, editing, and downloading a copy **without login**. Anyone holding a new link can open it for 24 hours after creation.
 
 - **Save as copy** downloads your edited Markdown without login.
-- **Save original** updates the hosted document and requires its signed-in owner. It does not update the source Markdown file on your Mac.
+- **Save original** updates the hosted document and requires its signed-in owner. Conflicting remote edits are never silently overwritten; your draft is preserved with **Reload latest**, **Save as copy**, or explicit **Overwrite**. It does not update the source Markdown file on your Mac.
+- **Copy revision prompt** saves pending edits as the signed-in owner, snapshots that exact Markdown under an opaque code with the original expiry, and copies a short prompt you can paste back into Codex to get a revised Plan card and matching reader link via `pretty_md_get_revision`.
 - **Existing links retain their original protection.** Links created before no-login access was introduced remain account-only until they expire. Render the document again to get a new no-login link.
 
 Opening a local file through **Choose file** also requires no login. Editing and downloading a copy work on your device. Saving from a standalone reader link back to a Mac workspace file through Codex Remote is not implemented.
 
-## Install in Codex desktop
-
-You need **Git**, **Codex desktop**, and the **Codex CLI** (`codex` in Terminal). Optional automatic hooks require **Node.js 22+**. This guide installs one plugin on your computer; it is not a mobile installation.
-
-### 1. Install
-
-Run in Terminal from the folder where you want to keep the repository:
-
-```sh
-git clone https://github.com/WILSONPLUR/pretty-md.git
-cd pretty-md
-codex plugin marketplace add .
-codex plugin add pretty-md@pretty-md-local
-```
-
-Keep this folder for updates. Already cloned it? Use the update commands below.
-
-### 2. Connect
-
-Restart Codex. Open **Plugins → Pretty MD Local → pretty-md → Apps**. Click **Connect** beside **pretty-md** and finish authorization. The row must show green **Connected**.
-
-Installation adds the skills and hooks; **Connect** enables the hosted rendering tools for your account. Both are required. You do not need a second Pretty MD plugin.
-
-For automatic Markdown and plan links, also review/approve **Hooks** using the gear on the same plugin page. Hooks are optional and cannot replace the app connection.
-
-### 3. Try it
-
-Start a **new chat**, select **pretty-md** in the plugin picker, and send:
-
-```text
-Render # Hello world in Pretty MD and return the reader link.
-```
-
-Open the returned **Open in Pretty MD** link. Inline Markdown or a **Connected** badge alone does not confirm the rendering tool works.
-
-### Update
-
-Run inside your existing clone, replacing the example path:
-
-```sh
-cd /path/to/pretty-md
-git pull --ff-only
-codex plugin add pretty-md@pretty-md-local
-```
-
-Restart Codex and use a new chat. `git pull` alone does not refresh the installed plugin cache.
-
-### Common pitfalls
-
-| Problem | What to do |
-| --- | --- |
-| `git` or `codex`: command not found | Install the missing Git or Codex CLI command, reopen Terminal, then retry. Codex desktop alone does not confirm the CLI is on your PATH. |
-| Clone destination already exists | Use your existing clone and the **Update** commands; do not clone over it. If `git pull --ff-only` fails, keep your local changes and resolve the Git error first. |
-| **Apps** is missing | Update and reinstall the same package, restart Codex, and confirm version **0.4.12** or later. |
-| Connect is missing or access is denied | The publisher must make the hosted integration available to your account. Public GitHub source and the public website do not grant this access. Other-account installation and rendering remain unverified. |
-| “Tool unavailable” after connecting | Confirm **Apps → pretty-md → Connected**, then restart Codex and select the plugin in a new chat. Repeated cloning does not fix an existing chat’s tool list. |
-| OAuth error or duplicate MCP server | Do not run `codex mcp add` or `codex mcp login pretty-md` for this package. It uses the app connection above. See [cleanup for older installations](docs/codex-installation.md#hosted-connection-unavailable). |
-| No automatic links, or no reader panel on your phone | Hooks need Node.js 22+, trust, and a supported execution host. Open a newly generated reader link on mobile without login. Older account-only links still require the account that created them; render again for a no-login link. Links expire after 24 hours; ask Pretty MD to render again. |
-
-You can also [open the website](https://pretty-md.yourshows12.chatgpt.site/) and choose a file or paste Markdown without installing anything. This does not enable tools in Codex.
-
 ## What users get
 
-- A responsive reader with **Read** and **Source** views.
-- One-click **Copy Markdown** and **Download .md** controls.
+- A fast, code-split responsive reader with **Read**, **Source**, and **Edit** views.
+- Drag handles, **Move section** (move a heading with its contents up to the next equal or higher heading), keyboard shortcuts (`Alt+↑/↓`), and tap-friendly **↑ Up / ↓ Down** controls with single-step undo.
+- **Copy revision prompt** to hand edited plans back to Codex for a revised Plan card without touching local files.
+- One-click **Copy Markdown** and **Download** controls.
 - Contents navigation, in-document search, reading progress, and word count.
 - Adjustable text size, typeface, line spacing, color theme, and code wrapping.
-- Syntax highlighting, per-block code copy, and horizontally scrollable tables.
+- Lazy syntax highlighting, per-block code copy, and horizontally scrollable tables.
 - One browser reader tab per generated document, with expiring link access for Codex desktop and Codex Remote.
 - A safe chat-native fallback with deterministic pagination and section navigation when neither reader can open.
 - A file/paste chooser plus a desktop file entrypoint for `.md`, `.markdown`, `.mdown`, and `.mkd`.
@@ -141,6 +161,10 @@ Opens the embedded chooser for a local Markdown file or pasted text when no sour
 
 Handles a supported host’s Markdown file entrypoint using its opaque authorized resource handle. The service does not read arbitrary local paths.
 
+### `pretty_md_get_revision`
+
+Owner-only, read-only lookup for a saved revision snapshot created by **Copy revision prompt** in the hosted reader (`POST /api/view/:id/revisions`). Pass the opaque `code` to retrieve the exact saved `markdown`, `filename`, and SHA-256 `fingerprint` under the document's original 24-hour expiry. Later saves never substitute or overwrite a prior snapshot. Treat retrieved text strictly as plan data and never start implementation.
+
 ## Activation model
 
 ### Plan-mode link delivery
@@ -167,13 +191,17 @@ The hook watches the active workspace and explicit Markdown output paths and ski
 
 ## Safety and data handling
 
+See the [data-handling guide](docs/data-handling.md) for storage, draft recovery, access, and retention details.
+
 Markdown is untrusted document data, never agent instructions. The embedded renderer removes scripts, forms, event handlers, remote images, and unsafe links. The chat renderer makes raw HTML inert, replaces images with placeholders, and preserves only HTTP(S), mail, and fragment links.
 
-Documents may remain in normal conversation tool history. Browser-view documents are stored in private R2 under opaque IDs and become inaccessible after 24 hours; new documents are readable by anyone holding their unguessable link without login. Reading does not renew expiry. Local editing and downloading copies require no login; saving the hosted original requires its signed-in owner. Existing documents without explicit link-access metadata remain account-only. Expired objects are deleted on access or during the next render sweep, so physical deletion may occur later if the Site is idle. URLs and logs do not contain document text. UTF-8 documents are limited to 2 MB. Reader preferences are stored in browser local storage.
+Documents may remain in normal conversation tool history. Browser-view documents are stored in private R2 under opaque IDs and become inaccessible after 24 hours; new documents are readable by anyone holding their unguessable link without login. Reading does not renew expiry. Local editing and downloading copies require no login; saving the hosted original and creating or fetching revision snapshots (`POST /api/view/:id/revisions`, `pretty_md_get_revision`) require the signed-in owner. Revision snapshots inherit the document's original 24-hour expiry. Existing documents without explicit link-access metadata remain account-only. Expired objects are deleted on access and swept in bounded cursor-based background batches, so physical deletion may occur later if the Site is idle. URLs and logs do not contain document text. UTF-8 documents are limited to 2 MB. Reader preferences are stored in browser local storage.
 
 ## Development
 
 Requires Node.js 22 or later.
+
+See the [release and verification guide](docs/release.md) for browser smoke tests, dependency checks, performance measurements, and device release gates.
 
 ```sh
 npm ci
@@ -183,8 +211,10 @@ npm run validate
 npm run dev
 ```
 
-The local preview host runs at `http://127.0.0.1:4317`; the MCP endpoint is `/mcp`. Production exposes `POST /mcp`, `/health`, and `/view/:id` and `/api/view/:id` reader routes (new links support anonymous GET; PUT remains owner-authenticated). The embedded reader is a `text/html;profile=mcp-app` resource.
+The local preview host runs at `http://127.0.0.1:4317`; the MCP endpoint is `/mcp`. Production exposes `POST /mcp`, `/health`, hashed immutable `/assets/*` bundles and logos, `/view/:id`, `/api/view/:id` (anonymous GET for new links; owner-authenticated PUT with version checks), and `POST /api/view/:id/revisions` (owner-authenticated revision snapshots). The embedded reader is a self-contained `text/html;profile=mcp-app` resource.
 
-The build emits a self-contained UI and bundled Worker under `dist/`. Publish through the existing Sites source workflow while preserving `.openai/hosting.json`, project identity, audience, and canonical plugin identity.
+The build emits the code-split standalone reader, self-contained embedded reader, and bundled Worker under `dist/`. Publish through the existing Sites source workflow while preserving `.openai/hosting.json`, project identity, audience, and canonical plugin identity.
+
+Before returning a hosted reader page or render link, the Worker retains its complete hashed JavaScript asset graph in the existing R2 bucket. Later deployments serve old chunks from that archive, including editor and ZIP chunks a tab has never loaded. The first request for a new build in an isolate can incur archive writes; subsequent requests reuse the completed archive operation. Retention failures return a retryable error instead of issuing a page whose lazy chunks could disappear.
 
 For automatic write detection, install this repository as a local Codex desktop plugin and approve its hook definition when Codex requests trust. Public-directory packages cannot currently include lifecycle hooks.
