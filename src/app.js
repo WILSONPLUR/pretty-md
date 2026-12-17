@@ -744,7 +744,7 @@ async function loadStandaloneView() {
 
 if (__EMBEDDED__) {
   Promise.all([import('@modelcontextprotocol/ext-apps'), import('@openai/mcp-extensions/app')]).then(async ([host, openai]) => {
-    app = new host.App({ name: 'pretty-md', version: '0.4.13' }, { availableDisplayModes: ['fullscreen'] });
+    app = new host.App({ name: 'pretty-md', version: '0.4.14' }, { availableDisplayModes: ['fullscreen'] });
     extensions = new openai.OpenAIExtensions(app);
     app.ontoolresult = (result) => receiveDocument(result.structuredContent);
     app.ontoolinput = ({ arguments: args }) => {

@@ -1,10 +1,11 @@
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, stat, mkdir, cp } from 'node:fs/promises';
 import { Script } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 
 const INITIAL_JS_GZIP_BUDGET = 45 * 1024;
-const [standalone, embedded, css, html] = await Promise.all([
+const [standalone, embedded, css, html, logoSvgBytes] = await Promise.all([
   build({
     entryPoints: ['src/app.js'],
     bundle: true,
@@ -33,6 +34,7 @@ const [standalone, embedded, css, html] = await Promise.all([
   }),
   build({ entryPoints: ['src/styles.css'], bundle: true, minify: true, write: false }),
   readFile('src/reader.html', 'utf8'),
+  readFile('assets/logo.svg'),
 ]);
 
 const standaloneAssets = {};
@@ -75,11 +77,12 @@ if (initialJsGzip > INITIAL_JS_GZIP_BUDGET) {
   throw new Error(`Standalone initial JS exceeds ${INITIAL_JS_GZIP_BUDGET / 1024} KiB gzip budget: ${(initialJsGzip / 1024).toFixed(1)} KiB (${[...initialKeys].join(', ')}).`);
 }
 
+const logoEtag = `"${createHash('sha256').update(logoSvgBytes).digest('hex').slice(0, 16)}"`;
 const cssText = css.outputFiles[0].text;
 const standaloneHtml = html
   .replace('__READER_SURFACE__', 'standalone')
-  .replace('<!-- READER_FAVICON -->', '<link rel="icon" href="/assets/logo-v3.svg" type="image/svg+xml">')
-  .replace('<!-- READER_BRAND -->', '<span class="brand"><img src="/assets/logo-v3.svg" alt="" width="20" height="20">pretty-md</span>')
+  .replace('<!-- READER_FAVICON -->', '<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">')
+  .replace('<!-- READER_BRAND -->', '<span class="brand"><img src="/assets/logo.svg" alt="" width="20" height="20">pretty-md</span>')
   .replace('/* APP_STYLES */', () => cssText)
   .replace('<!-- APP_SCRIPT_TAG -->', `<script type="module" src="${entryAssetPath}"></script>`);
 
@@ -106,7 +109,7 @@ await build({
   target: ['es2022'],
   legalComments: 'none',
   banner: {
-    js: `const APP_HTML = ${JSON.stringify(standaloneHtml)}; const EMBEDDED_HTML = ${JSON.stringify(embeddedHtml)}; const STANDALONE_ASSETS = ${JSON.stringify(standaloneAssets)};`,
+    js: `const APP_HTML = ${JSON.stringify(standaloneHtml)}; const EMBEDDED_HTML = ${JSON.stringify(embeddedHtml)}; const STANDALONE_ASSETS = ${JSON.stringify(standaloneAssets)}; const LOGO_ETAG = ${JSON.stringify(logoEtag)};`,
   },
 });
 await mkdir('dist/server', { recursive: true });

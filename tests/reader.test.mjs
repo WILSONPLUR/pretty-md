@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderMarkdown, validateMarkdown, safeFileName } from '../src/markdown.js';
@@ -15,26 +15,68 @@ test('embedded reader relies on host branding and MCP activity retains the suppl
   const dom = new JSDOM(result.contents[0].text);
   assert.equal(dom.window.document.documentElement.dataset.surface, 'embedded');
   assert.equal(dom.window.document.querySelector('.brand'), null);
+  assert.equal(dom.window.document.querySelector('link[rel="icon"]'), null);
   dom.window.close();
   const initialized = (await (await request('initialize')).json()).result;
   assert.equal(initialized.serverInfo.icons[0].mimeType, 'image/png');
   assert.deepEqual(initialized.serverInfo.icons[0].sizes, ['64x64']);
   assert.ok(initialized.serverInfo.icons[0].src.startsWith('data:image/png;base64,'));
   assert.ok(initialized.serverInfo.icons[0].src.length < 10 * 1024);
-  assert.deepEqual(Buffer.from(initialized.serverInfo.icons[0].src.split(',')[1], 'base64'), await readFile(new URL('../assets/logo-icon.png', import.meta.url)));
+  const iconPng = await readFile(new URL('../assets/logo-icon.png', import.meta.url));
+  const logoPng = await readFile(new URL('../assets/logo.png', import.meta.url));
+  assert.deepEqual(Buffer.from(initialized.serverInfo.icons[0].src.split(',')[1], 'base64'), iconPng);
+  assert.equal(iconPng.readUInt32BE(16), 64);
+  assert.equal(iconPng.readUInt32BE(20), 64);
+  assert.equal(logoPng.readUInt32BE(16), 512);
+  assert.equal(logoPng.readUInt32BE(20), 512);
   assert.ok(TOOLS.every(tool => tool.icons?.[0].src === initialized.serverInfo.icons[0].src));
 });
 
-test('standalone logo refresh preserves immutable v1 and v2 assets for open sessions', async () => {
+test('canonical logo uses revalidation caching and redirects legacy versioned URLs without caching', async () => {
   const svg = await readFile(new URL('../assets/logo.svg', import.meta.url), 'utf8');
-  const legacy = await readFile(new URL('../assets/logo-legacy.svg', import.meta.url), 'utf8');
-  assert.doesNotMatch(svg, /data:image\/png/);
+  assert.match(svg, /viewBox="0 0 512 512"/);
+  assert.match(svg, /<rect width="512" height="512" fill="white"\/>/);
+  assert.match(svg, /id="pattern0_1_6"/);
+  for (const removed of ['../assets/logo-legacy.svg', '../assets/composer-icon.svg', '../assets/logo-v4.svg']) {
+    await assert.rejects(access(new URL(removed, import.meta.url)), { code: 'ENOENT' });
+  }
+
+  const getRes = await worker.fetch(new Request('https://pretty-md.example/assets/logo.svg'));
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get('content-type'), 'image/svg+xml');
+  assert.equal(getRes.headers.get('cache-control'), 'public, max-age=0, must-revalidate');
+  assert.doesNotMatch(getRes.headers.get('cache-control'), /immutable/);
+  assert.equal(getRes.headers.get('x-content-type-options'), 'nosniff');
+  const etag = getRes.headers.get('etag');
+  assert.match(etag, /^"[a-f0-9]{16}"$/);
+  assert.equal(await getRes.text(), svg);
+
+  const headRes = await worker.fetch(new Request('https://pretty-md.example/assets/logo.svg', { method: 'HEAD' }));
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('content-type'), 'image/svg+xml');
+  assert.equal(headRes.headers.get('cache-control'), 'public, max-age=0, must-revalidate');
+  assert.equal(headRes.headers.get('etag'), etag);
+  assert.equal(await headRes.text(), '');
+
+  for (const candidate of [etag, `W/${etag}`, `"other", ${etag}`]) {
+    const notModified = await worker.fetch(new Request('https://pretty-md.example/assets/logo.svg', {
+      headers: { 'if-none-match': candidate },
+    }));
+    assert.equal(notModified.status, 304);
+    assert.equal(notModified.headers.get('etag'), etag);
+    assert.equal(notModified.headers.get('cache-control'), 'public, max-age=0, must-revalidate');
+    assert.equal(await notModified.text(), '');
+  }
+
   for (const path of ['/assets/logo-v3.svg', '/assets/logo-v2.svg', '/assets/logo-v1.svg']) {
-    const response = await worker.fetch(new Request(`https://pretty-md.example${path}`));
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), 'image/svg+xml');
-    assert.match(response.headers.get('cache-control'), /immutable/);
-    assert.equal(await response.text(), path.endsWith('v3.svg') ? svg : legacy);
+    for (const method of ['GET', 'HEAD']) {
+      const response = await worker.fetch(new Request(`https://pretty-md.example${path}`, { method }));
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), '/assets/logo.svg');
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(await response.text(), '');
+    }
   }
 });
 
