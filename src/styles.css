@@ -404,6 +404,10 @@ dialog textarea { height: 260px; max-height: 45dvh; resize: vertical; font: 13px
 .block-section-toggle { font-size: 11px; white-space: nowrap; }
 .inline-document > .is-dragging-block { opacity: .45; outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 4px; }
 .block-drop-indicator { position: absolute; left: 0; right: 0; height: 3px; border-radius: 3px; background: var(--accent); pointer-events: none; z-index: 8; transform: translateY(-1.5px); }
+.conflict-panel { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.conflict-panel p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.conflict-panel textarea { height: 150px; margin-top: 4px; }
+#revision-prompt-text { height: 120px; }
 @media (max-width: 980px) {
   .block-handle-bar { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 }
@@ -413,7 +417,3 @@ dialog textarea { height: 260px; max-height: 45dvh; resize: vertical; font: 13px
 @media print {
   .block-handle-bar, .block-drop-indicator { display: none !important; }
 }
-.conflict-panel { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.conflict-panel p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
-.conflict-panel textarea { height: 150px; margin-top: 4px; }
-#revision-prompt-text { height: 120px; }

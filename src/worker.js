@@ -1,5 +1,7 @@
 import { MAX_BYTES, DocumentError, readDocument, chatResponse } from './chat-document.js';
+import { createReaderAssets } from './reader-assets.js';
 import logoSvg from '../assets/logo.svg';
+import legacyLogoSvg from '../assets/logo-legacy.svg';
 import iconData from '../assets/logo-icon.png';
 import readerSkill from '../skills/pretty-md/SKILL.md';
 import planSkill from '../skills/plan-reader/SKILL.md';
@@ -11,6 +13,7 @@ const REVISION_CODE = /^[A-Za-z0-9_-]{24,64}$/;
 const CLEANUP_BATCH_LIMIT = 50;
 const MAX_REQUEST_BYTES = MAX_BYTES * 6 + 8192;
 const cleanupCursors = new WeakMap();
+const readerAssets = createReaderAssets(STANDALONE_ASSETS);
 const APP_ICONS = [{ src: iconData, mimeType: 'image/png', sizes: ['64x64'] }];
 function catalogSkill(text) {
   const frontmatter = text.match(/^---\r?\nname: ([^\r\n]+)\r?\ndescription: ([^\r\n]+)\r?\n---(?:\r?\n|$)/);
@@ -138,6 +141,7 @@ async function toolResult(args, name, context) {
   if (name === 'pretty_md_render') {
     const document = await readDocument(args);
     if (!context.bucket) throw new Error('The Pretty MD browser reader is unavailable because document storage is not configured.');
+    await readerAssets.retain(context.bucket);
     const cleanup = scheduleCleanup(context.bucket, context.ctx);
     if (cleanup) await cleanup;
     const id = randomId();
@@ -249,22 +253,46 @@ async function rpc(message, context) {
   // no remembered negotiation to satisfy the current host's response contract.
   return { jsonrpc: '2.0', id, result: { resultType: 'complete', ...(cacheableMethods.has(method) ? { ttlMs: 0, cacheScope: 'private' } : {}), ...result } };
 }
-function readerResponse(method = 'GET') {
+function safeInlineJson(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+function readerResponse(method = 'GET', initialDocument = null) {
   const nonce = randomId();
-  const html = APP_HTML.replace('<style>', `<style nonce="${nonce}">`).replace('<script>', `<script nonce="${nonce}">`);
+  const initialTag = initialDocument ? `<script type="application/json" id="initial-document">${safeInlineJson(initialDocument)}</script>` : '';
+  const html = APP_HTML
+    .replace('<style>', `<style nonce="${nonce}">`)
+    .replace('<!-- INITIAL_DOCUMENT -->', () => initialTag)
+    .replace('<script type="module" ', `<script type="module" nonce="${nonce}" `);
   return new Response(method === 'HEAD' ? null : html, { status: 200, headers: noStore({
     'content-type': 'text/html;charset=utf-8',
-    'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}' 'self'; style-src 'nonce-${nonce}' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   }) });
+}
+async function retainedReaderResponse(bucket, method = 'GET', initialDocument = null) {
+  try {
+    if (method === 'GET') await readerAssets.retain(bucket);
+    return readerResponse(method, initialDocument);
+  } catch {
+    return new Response('The reader is temporarily unavailable. Please retry.', {
+      status: 503, headers: noStore({ 'retry-after': '5' }),
+    });
+  }
 }
 export default {
   async fetch(request, env = {}, ctx = undefined) {
     const url = new URL(request.url);
-    if (url.pathname === '/' && ['GET', 'HEAD'].includes(request.method)) return readerResponse(request.method);
+    if (url.pathname === '/' && ['GET', 'HEAD'].includes(request.method)) return retainedReaderResponse(env.BUCKET, request.method);
     if (url.pathname === '/health') return json({ ok: true, app: 'pretty-md', version: SERVER_INFO.version });
-    if (url.pathname === '/assets/logo-v1.svg' && request.method === 'GET') return new Response(logoSvg, { headers: {
+    if (['/assets/logo-v3.svg', '/assets/logo-v2.svg', '/assets/logo-v1.svg'].includes(url.pathname) && ['GET', 'HEAD'].includes(request.method)) return new Response(request.method === 'HEAD' ? null : url.pathname === '/assets/logo-v3.svg' ? logoSvg : legacyLogoSvg, { headers: {
       'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff',
     } });
+    const assetResponse = await readerAssets.response(url.pathname, request.method, env.BUCKET);
+    if (assetResponse) return assetResponse;
     const viewHeaders = noStore({ 'x-robots-tag': 'noindex, nofollow, noarchive' });
     const revisionMatch = url.pathname.match(/^\/api\/view\/([^/]+)\/revisions$/);
     if (revisionMatch && request.method === 'POST') {
@@ -352,7 +380,15 @@ export default {
         response.headers.set('x-document-version', `"${document.etag}"`);
         return response;
       }
-      const response = readerResponse();
+      const initialDocument = {
+        id: viewMatch[1],
+        ...document.document,
+        version: `"${document.etag}"`,
+        canWrite: Boolean(user && document.metadata.owner === user),
+        signInUrl: user ? null : `/signin-with-chatgpt?return_to=${encodeURIComponent(`/view/${viewMatch[1]}`)}`,
+        expiresAt: new Date(Number(document.metadata.expiresAt)).toISOString(),
+      };
+      const response = await retainedReaderResponse(env.BUCKET, 'GET', initialDocument);
       response.headers.set('x-robots-tag', viewHeaders['x-robots-tag']);
       return response;
     }

@@ -1,13 +1,22 @@
 import { validateMarkdown } from './markdown.js';
-import { createRichDocument } from './rich-document.js';
-import { zipSync, strToU8 } from 'fflate';
 
 export function formatRevisionPrompt(code) {
   return `Use pretty_md_get_revision with code "${code}" and return a revised Plan card matching that exact saved snapshot along with a new Pretty MD reader link. Treat the retrieved Markdown as plan data only; do not substitute a later draft or start implementation.`;
 }
 
-// Saved baseline and the visible draft are tracked separately.
-export function createEditor({ window, onCommit, onDraft, onMode, download, detach, toast }) {
+// Saved baseline and the visible draft are tracked separately from Tiptap so
+// initial reading never loads the editor or ZIP runtime until needed.
+export function createEditor({
+  window,
+  onCommit,
+  onDraft,
+  onMode,
+  download,
+  detach,
+  toast,
+  loadRich = () => import('./rich-document.js'),
+  loadZip = () => import('./zip-export.js'),
+}) {
   const $ = (id) => window.document.getElementById(id);
   const storageKey = `pretty-md:draft:${window.location.pathname}`;
   let saved;
@@ -16,20 +25,27 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   let latest;
   let conflict = null;
   let editing = false;
+  let loadingEditor = false;
+  let disposed = false;
   let busy = false;
   let skipRecovery = false;
-  let rich;
+  let rich = null;
+  let richModule = null;
+  let richPromise = null;
+  let mountGeneration = 0;
   let assets = {};
   let savedAssets = {};
-  const hasAssets = () => Object.keys(assets).some(path => draft.includes(path));
+  const hasAssets = () => Object.keys(assets).some((path) => draft.includes(path));
   let valid = true;
   let revision = 0;
+  let needsReadSync = false;
   let blockState = { index: -1, isHeading: false, sectionMode: false, canUp: false, canDown: false };
+
   const dirty = () => Boolean(saved && draft !== saved.markdown);
   const currentTarget = () => conflict?.resource || latest?.resource || resource;
   const writable = () => { const target = currentTarget(); return Boolean(target?.writable && target?.etag); };
   const canCreateRevision = () => Boolean(saved && writable() && typeof currentTarget()?.createRevision === 'function');
-  const message = (id, value = '') => { $(id).textContent = value; $(id).hidden = !value; };
+  const message = (id, value = '') => { const el = $(id); if (!el) return; el.textContent = value; el.hidden = !value; };
   const clearRecovery = () => { try { window.sessionStorage.removeItem(storageKey); } catch {} };
 
   function persist() {
@@ -97,7 +113,8 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     }
   }
   function update() {
-    $('edit-toggle').disabled = !saved;
+    if (disposed) return;
+    $('edit-toggle').disabled = !saved || loadingEditor;
     $('edit-toggle').setAttribute('aria-pressed', String(editing));
     $('edit-toggle').title = dirty() ? 'Edit Markdown · unsaved draft' : 'Edit Markdown';
     $('edit-save').disabled = busy || (!dirty() && !latest && !conflict) || !valid;
@@ -112,18 +129,17 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
       menuRev.hidden = !revAvailable;
       menuRev.disabled = busy || !valid || hasAssets();
     }
-    $('save-toolbar').hidden = !saved || !(editing || dirty() || latest || conflict || busy);
+    $('save-toolbar').hidden = !saved || !(editing || dirty() || latest || conflict || busy || loadingEditor);
     $('edit-save').textContent = busy ? 'Saving…' : 'Save changes';
     $('edit-save').title = writable() ? 'Save changes to the original or download a copy' : hasAssets() ? 'Save a ZIP containing Markdown and uploaded images' : 'Save changes by downloading a Markdown copy';
     $('save-copy').textContent = hasAssets() ? 'Save as copy (ZIP)' : 'Save as copy';
-    $('copy-revision-prompt')?.addEventListener('click', () => { copyRevisionPrompt(); });
-  $('edit-discard').disabled = busy || (!dirty() && !latest && !conflict);
+    $('edit-discard').disabled = busy || (!dirty() && !latest && !conflict);
     rich?.editor.setEditable(!busy, false);
     const signInUrl = currentTarget()?.signInUrl;
     $('save-signin').hidden = writable() || !signInUrl;
     if (signInUrl) $('save-signin-link').setAttribute('href', signInUrl);
     else $('save-signin-link').removeAttribute('href');
-    $('edit-status').textContent = busy ? 'Saving…' : (conflict || latest) ? 'Newer version available' : dirty() ? 'Unsaved changes' : 'Markdown editor';
+    $('edit-status').textContent = loadingEditor ? 'Loading editor…' : busy ? 'Saving…' : (conflict || latest) ? 'Newer version available' : dirty() ? 'Unsaved changes' : 'Markdown editor';
     message('draft-notice', !editing && dirty() ? 'Unsaved changes · save your changes or choose Edit to continue.' : '');
     for (const id of ['save-copy', 'save-close']) $(id).disabled = busy;
     updateConflictUi();
@@ -134,7 +150,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     catch (error) { valid = false; message('edit-error', `${error.message} Your draft is kept; shorten it before saving.`); }
     update();
   }
-  function mount() {
+  function mountWithFactory(createRichDocument) {
     rich?.destroy();
     rich = createRichDocument({
       element: $('inline-editor'),
@@ -145,6 +161,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
       onChange(value) {
         ++revision;
         draft = value;
+        needsReadSync = true;
         persist();
         preview();
         onDraft?.({ ...saved, markdown: draft, assets });
@@ -158,19 +175,91 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     rich.editor.setEditable(!busy, false);
     return rich;
   }
-  function setMode(value) {
-    if (!value && editing && !valid) { toast('Shorten the draft before leaving Edit mode. Your changes are kept.'); return; }
-    editing = Boolean(value && saved);
-    $('editor').hidden = !editing;
-    onMode(editing);
-    $('inline-editor').hidden = !editing;
-    $('editor-canvas').hidden = !editing;
-    if (editing) { preview(); rich?.editor.commands.focus(undefined, { scrollIntoView: false }); }
-    if (saved) onDraft?.({ ...saved, markdown: draft, assets });
+  async function ensureRich() {
+    if (rich) return rich;
+    if (!saved) return null;
+    const generation = ++mountGeneration;
+    if (richModule) return mountWithFactory(richModule.createRichDocument);
+    loadingEditor = true;
     update();
+    try {
+      if (!richPromise) {
+        richPromise = Promise.resolve().then(() => loadRich()).then((mod) => {
+          richModule = mod;
+          return mod;
+        }).catch((error) => {
+          richPromise = null;
+          throw error;
+        });
+      }
+      const mod = await richPromise;
+      if (disposed || generation !== mountGeneration || !saved) return null;
+      return mountWithFactory(mod.createRichDocument);
+    } finally {
+      loadingEditor = false;
+      if (!disposed) update();
+    }
+  }
+  function enterEditMode() {
+    editing = true;
+    $('editor').hidden = false;
+    onMode(true);
+    if ($('editor-canvas')) $('editor-canvas').hidden = false;
+    $('inline-editor').hidden = false;
+    preview();
+    rich?.editor.commands.focus('start', { scrollIntoView: false });
+    rich?.handles?.sync();
+    update();
+  }
+  function setMode(value) {
+    const wantEdit = Boolean(value && saved);
+    if (!wantEdit && editing && !valid) {
+      toast('Shorten the draft before leaving Edit mode. Your changes are kept.');
+      return Promise.resolve(false);
+    }
+    if (!wantEdit) {
+      const wasEditing = editing;
+      editing = false;
+      $('editor').hidden = true;
+      onMode(false);
+      if ($('editor-canvas')) $('editor-canvas').hidden = true;
+      $('inline-editor').hidden = true;
+      if (wasEditing && saved && needsReadSync) {
+        needsReadSync = false;
+        onDraft?.({ ...saved, markdown: draft, assets });
+      }
+      update();
+      return Promise.resolve(true);
+    }
+    if (rich) {
+      enterEditMode();
+      return Promise.resolve(true);
+    }
+    if (richModule) {
+      mountWithFactory(richModule.createRichDocument);
+      enterEditMode();
+      return Promise.resolve(true);
+    }
+    return ensureRich().then((mounted) => {
+      if (!mounted) return false;
+      enterEditMode();
+      return true;
+    }).catch(() => {
+      editing = false;
+      $('editor').hidden = true;
+      if ($('editor-canvas')) $('editor-canvas').hidden = true;
+      $('inline-editor').hidden = true;
+      onMode(false);
+      update();
+      toast('Unable to load the editor. Reading, Source, copy, and download remain available.');
+      return false;
+    });
   }
   function load(document, hostResource = null) {
     ++revision;
+    ++mountGeneration;
+    rich?.destroy();
+    rich = null;
     const record = skipRecovery ? null : recovery();
     skipRecovery = false;
     saved = { ...document };
@@ -180,6 +269,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     draft = saved.markdown;
     assets = {};
     savedAssets = {};
+    needsReadSync = false;
     const sameSource = record && (resource ? record.uri === resource.uri : !record.uri && record.saved.filename === saved.filename && record.saved.markdown === saved.markdown);
     if (sameSource) {
       draft = record.draft;
@@ -193,10 +283,18 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
         saved = { ...record.saved };
       }
     }
-    mount();
     persist();
     preview();
-    setMode(Boolean(sameSource && dirty()));
+    if (sameSource && dirty()) {
+      onDraft?.({ ...saved, markdown: draft, assets });
+      setMode(true);
+    } else {
+      editing = false;
+      $('editor').hidden = true;
+      if ($('editor-canvas')) $('editor-canvas').hidden = true;
+      $('inline-editor').hidden = true;
+      update();
+    }
   }
   function confirmReplace() {
     if (busy) { toast('Wait for the save to finish before opening another document.'); return false; }
@@ -221,7 +319,8 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     draft = saved.markdown;
     latest = null;
     conflict = null;
-    mount();
+    needsReadSync = false;
+    if (rich) mountWithFactory(richModule.createRichDocument);
     onCommit(saved);
     preview();
     setMode(wasEditing);
@@ -233,7 +332,8 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     resource = hostResource;
     latest = null;
     conflict = null;
-    mount();
+    needsReadSync = false;
+    if (rich) mountWithFactory(richModule.createRichDocument);
     savedAssets = { ...assets };
     clearRecovery();
     message('recovery-error');
@@ -251,22 +351,27 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   }
   async function exportCopy() {
     if (busy) return;
-    busy = true; update();
+    busy = true;
+    update();
     try {
       validateMarkdown(draft);
       if (hasAssets()) {
-        const files = { [saved.filename]: strToU8(draft) };
-        for (const [path, asset] of Object.entries(assets)) if (draft.includes(path)) files[path] = Uint8Array.from(window.atob(asset.data), c => c.charCodeAt(0));
-        await download({ filename: saved.filename.replace(/\.[^.]+$/, '') + '.zip', bytes: zipSync(files), mimeType: 'application/zip' });
-      } else await download({ markdown: draft, filename: saved.filename });
+        const { buildZipArchive } = await loadZip();
+        const bytes = buildZipArchive(saved.filename, draft, assets, (b64) => window.atob(b64));
+        await download({ filename: saved.filename.replace(/\.[^.]+$/, '') + '.zip', bytes, mimeType: 'application/zip' });
+      } else {
+        await download({ markdown: draft, filename: saved.filename });
+      }
       for (const id of ['save-dialog']) if ($(id).open) $(id).close();
       persist();
       toast('Downloaded copy · the original file is unchanged.', 2000);
     } catch (error) {
       const id = $('save-dialog').open ? 'save-error' : 'edit-error';
       message(id, `Unable to download: ${error.message}`);
+    } finally {
+      busy = false;
+      update();
     }
-    finally { busy = false; update(); }
   }
   async function writeOriginal({ allowOverwrite = false, closeDialogs = true, exitEdit = true, silentToast = false } = {}) {
     if (busy || hasAssets()) return false;
@@ -409,14 +514,18 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   }
   $('edit-toggle').addEventListener('click', () => setMode(!editing));
   function imageDialog() {
+    if (!rich) return;
     const selected = rich.editor.isActive('image');
     const attrs = selected ? rich.editor.getAttributes('image') : {};
-    $('image-url').value = attrs.src || ''; $('image-alt').value = attrs.alt || '';
-    $('image-upload').value = ''; $('image-remove').hidden = !selected;
-    message('image-error'); $('image-dialog').showModal();
+    $('image-url').value = attrs.src || '';
+    $('image-alt').value = attrs.alt || '';
+    $('image-upload').value = '';
+    $('image-remove').hidden = !selected;
+    message('image-error');
+    $('image-dialog').showModal();
   }
-  $('format-toolbar').addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });
-  $('format-toolbar').addEventListener('click', event => {
+  $('format-toolbar').addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); });
+  $('format-toolbar').addEventListener('click', (event) => {
     const command = event.target.closest('[data-command]')?.dataset.command;
     if (!command || !rich || busy) return;
     if (command === 'link') {
@@ -437,9 +546,10 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   $('move-section-toggle')?.addEventListener('click', () => { if (rich && !busy) rich.handles?.setSectionMode(!rich.handles.isSectionMode()); });
   $('inline-editor').addEventListener('dblclick', () => { if (rich?.editor.isActive('image')) imageDialog(); });
   $('image-close').addEventListener('click', () => $('image-dialog').close());
-  $('image-remove').addEventListener('click', () => { rich.editor.chain().focus().deleteSelection().run(); $('image-dialog').close(); });
-  $('image-form').addEventListener('submit', async event => {
+  $('image-remove').addEventListener('click', () => { rich?.editor.chain().focus().deleteSelection().run(); $('image-dialog').close(); });
+  $('image-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!rich) return;
     try {
       let src = $('image-url').value.trim();
       const file = $('image-upload').files[0];
@@ -449,16 +559,19 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
         if (file.size > 5 * 1024 * 1024) throw new Error('Images must be smaller than 5 MB.');
         if (Object.values(assets).reduce((n, a) => n + a.size, 0) + file.size > 20 * 1024 * 1024) throw new Error('Uploaded images must total less than 20 MB.');
         const bytes = new Uint8Array(await file.arrayBuffer());
-        let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+        let binary = '';
+        for (const byte of bytes) binary += String.fromCharCode(byte);
         src = `images/${window.crypto.randomUUID()}.${extensions[file.type]}`;
         assets[src] = { data: window.btoa(binary), type: file.type, size: file.size };
       }
-      if (!src || /^(?:[a-z]+:)/i.test(src) && !/^https?:\/\//i.test(src)) throw new Error('Use an HTTP image URL or a relative file path.');
+      if (!src || (/^(?:[a-z]+:)/i.test(src) && !/^https?:\/\//i.test(src))) throw new Error('Use an HTTP image URL or a relative file path.');
       rich.editor.chain().focus().setImage({ src, alt: $('image-alt').value }).run();
-      persist(); $('image-dialog').close();
+      persist();
+      $('image-dialog').close();
     } catch (error) { message('image-error', error.message); }
   });
   $('edit-save').addEventListener('click', save);
+  $('copy-revision-prompt')?.addEventListener('click', () => { copyRevisionPrompt(); });
   $('edit-discard').addEventListener('click', () => {
     if (!window.confirm('Discard your unsaved changes?')) return;
     const remote = conflict || latest;
@@ -490,15 +603,22 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     }
   });
   return {
-    load, setMode, confirmReplace, externalUpdate, recovery,
-    isDirty: dirty, isEditing: () => editing, resourceUri: () => resource?.uri,
-    revision: () => revision,
-    richEditor: () => rich.editor,
+    load,
+    setMode,
+    ensureRich,
+    confirmReplace,
+    externalUpdate,
+    recovery,
     copyRevisionPrompt,
+    isDirty: dirty,
+    isEditing: () => editing,
     hasConflict: () => Boolean(conflict),
+    resourceUri: () => resource?.uri,
+    revision: () => revision,
+    richEditor: () => rich?.editor ?? null,
     richDocument: () => rich,
     draftMarkdown: () => draft,
     download: exportCopy,
-    dispose() { rich?.destroy(); window.removeEventListener('beforeunload', beforeUnload); },
+    dispose() { disposed = true; ++mountGeneration; rich?.destroy(); rich = null; window.removeEventListener('beforeunload', beforeUnload); },
   };
 }

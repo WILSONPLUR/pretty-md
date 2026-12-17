@@ -66,10 +66,24 @@ test('render returns an expiring link-access browser reader without echoing the 
   const page = await visit(bucket, 'user-a', new URL(viewUrl).pathname);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /img-src 'self' data:/);
+  assert.match(page.headers.get('content-security-policy'), /script-src 'nonce-[^']+' 'self'/);
   const pageHtml = await page.text();
   assert.match(pageHtml, /Download original/);
-  assert.match(pageHtml, /src="\/assets\/logo-v1\.svg"/);
+  assert.match(pageHtml, /src="\/assets\/logo-v3\.svg"/);
   assert.doesNotMatch(pageHtml, /data:image\/svg\+xml;base64/);
+  const initialMatch = pageHtml.match(/<script type="application\/json" id="initial-document">([^<]+)<\/script>/);
+  assert.ok(initialMatch, 'GET /view/:id must embed initial document as inert JSON');
+  const initialDoc = JSON.parse(initialMatch[1]);
+  assert.equal(initialDoc.filename, 'PLAN.md');
+  assert.equal(initialDoc.markdown, markdown);
+  assert.equal(initialDoc.canWrite, true);
+  assert.ok(initialDoc.version);
+  const entryScript = pageHtml.match(/src="(\/assets\/app-[A-Za-z0-9]+\.js)"/)?.[1];
+  assert.ok(entryScript, 'standalone HTML must load hashed ESM entry asset');
+  const assetRes = await visit(bucket, null, entryScript);
+  assert.equal(assetRes.status, 200);
+  assert.match(assetRes.headers.get('content-type'), /text\/javascript/);
+  assert.match(assetRes.headers.get('cache-control'), /immutable/);
   const apiPath = new URL(viewUrl).pathname.replace('/view/', '/api/view/');
   const data = await visit(bucket, 'user-a', apiPath);
   assert.equal(data.status, 200);
@@ -95,7 +109,7 @@ test('reader links last 24 hours from creation without extending on reads', asyn
   t.mock.method(Date, 'now', () => now);
   const bucket = new MemoryBucket();
   const result = (await (await call(bucket, 'user-a', 'pretty_md_render', { markdown: '# Day-long access', filename: 'PLAN.md' })).json()).result;
-  const [key, stored] = [...bucket.objects][0];
+  const [key, stored] = [...bucket.objects].find(([key]) => key.startsWith('views/'));
   assert.equal(Number(stored.customMetadata.expiresAt), created + 24 * 60 * 60 * 1000);
   const path = new URL(result.structuredContent.viewUrl).pathname.replace('/view/', '/api/view/');
   now = created + 24 * 60 * 60 * 1000 - 1;
@@ -110,7 +124,7 @@ test('expired documents stop opening and are removed from storage', async () => 
   const bucket = new MemoryBucket();
   const response = await call(bucket, 'user-a', 'pretty_md_render', { markdown: '# Short lived', filename: 'NOTES.md' });
   const viewUrl = (await response.json()).result.structuredContent.viewUrl;
-  const [key, stored] = [...bucket.objects][0];
+  const [key, stored] = [...bucket.objects].find(([key]) => key.startsWith('views/'));
   stored.customMetadata.expiresAt = String(Date.now() - 1);
   const apiPath = new URL(viewUrl).pathname.replace('/view/', '/api/view/');
   assert.equal((await visit(bucket, 'user-a', apiPath)).status, 404);
@@ -134,7 +148,7 @@ test('Save updates the original view, preserves expiry, and guards ownership and
   const result = (await (await call(bucket, 'user-a', 'pretty_md_render', { markdown: '# Original', filename: 'Notes.md' })).json()).result;
   const path = new URL(result.structuredContent.viewUrl).pathname.replace('/view/', '/api/view/');
   const original = await visit(bucket, 'user-a', path); const etag = original.headers.get('etag');
-  const expiresAt = [...bucket.objects.values()][0].customMetadata.expiresAt;
+  const expiresAt = [...bucket.objects].find(([key]) => key.startsWith('views/'))[1].customMetadata.expiresAt;
   assert.equal((await save(bucket, null, path, '# Edit', etag)).status, 401);
   assert.equal((await save(bucket, 'user-b', path, '# Edit', etag)).status, 404);
   assert.equal((await save(bucket, 'user-a', path, '# Edit', etag, { origin: 'https://evil.example' })).status, 403);
@@ -145,7 +159,7 @@ test('Save updates the original view, preserves expiry, and guards ownership and
   const reloaded = await visit(bucket, 'user-a', path);
   assert.equal(reloaded.headers.get('etag'), outcome.etag);
   assert.deepEqual(await reloaded.json(), { markdown: '# Edited', filename: 'Notes.md', canWrite: true, signInUrl: null });
-  assert.equal([...bucket.objects.values()][0].customMetadata.expiresAt, expiresAt);
+  assert.equal([...bucket.objects].find(([key]) => key.startsWith('views/'))[1].customMetadata.expiresAt, expiresAt);
   assert.equal((await save(bucket, 'user-a', path, '# Stale', etag)).status, 409);
   assert.equal((await save(bucket, 'user-a', path, 'é'.repeat(1024 * 1024 + 1), outcome.etag)).status, 413);
   assert.equal((await save(bucket, 'user-a', path, '', outcome.etag)).status, 200);
@@ -158,7 +172,7 @@ test('concurrent writes use storage preconditions and expired originals cannot b
   const etag = (await visit(bucket, 'user-a', path)).headers.get('etag');
   const results = await Promise.all([save(bucket, 'user-a', path, '# A', etag), save(bucket, 'user-a', path, '# B', etag)]);
   assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
-  [...bucket.objects.values()][0].customMetadata.expiresAt = String(Date.now() - 1);
+  [...bucket.objects].find(([key]) => key.startsWith('views/'))[1].customMetadata.expiresAt = String(Date.now() - 1);
   assert.equal((await save(bucket, 'user-a', path, '# Expired', etag)).status, 404);
 });
 
@@ -225,6 +239,19 @@ test('anonymous access respects expiry, invalid IDs and absent storage', async (
   assert.equal((await worker.fetch(new Request('https://pretty-md.example/view/' + 'f'.repeat(32)))).status, 404);
 });
 
+test('inline JSON safely escapes hostile script breakout sequences', async () => {
+  const bucket = new MemoryBucket();
+  const hostile = '# Hostile\n\n</script><script>alert(1)</script><!-- & \u2028\u2029 -->';
+  const result = (await (await call(bucket, 'user-a', 'pretty_md_render', { markdown: hostile, filename: 'Hostile.md' })).json()).result;
+  const page = await visit(bucket, 'user-a', new URL(result.structuredContent.viewUrl).pathname);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.doesNotMatch(html, /<\/script><script>alert\(1\)/);
+  const jsonText = html.match(/<script type="application\/json" id="initial-document">([^<]+)<\/script>/)?.[1];
+  assert.ok(jsonText);
+  assert.equal(JSON.parse(jsonText).markdown, hostile);
+});
+
 test('bounded cursor-based cleanup uses waitUntil when available and sweeps in bounded batches', async () => {
   const bucket = new MemoryBucket();
   const expiredAt = String(Date.now() - 10_000);
@@ -252,8 +279,27 @@ test('bounded cursor-based cleanup uses waitUntil when available and sweeps in b
   assert.equal(res2.status, 200);
   const remainingExpired2 = [...bucket.objects.entries()].filter(([k, v]) => k.startsWith('views/') && Number(v.customMetadata.expiresAt) <= Date.now()).length;
   assert.equal(remainingExpired2, 0);
+  assert.ok([...bucket.objects.keys()].some(key => key.startsWith('reader-assets/')), 'document cleanup must retain public reader assets');
 });
 
+test('failed asset retention never issues a new reader shell and retries cleanly', async () => {
+  const bucket = new MemoryBucket();
+  const put = bucket.put.bind(bucket);
+  let offline = true;
+  bucket.put = async (...args) => {
+    if (offline && args[0].startsWith('reader-assets/')) throw new Error('storage unavailable');
+    return put(...args);
+  };
+  const unavailable = await worker.fetch(new Request('https://pretty-md.example/'), { BUCKET: bucket });
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('cache-control'), 'no-store');
+  assert.equal(unavailable.headers.get('retry-after'), '5');
+  assert.doesNotMatch(await unavailable.text(), /<script/);
+  offline = false;
+  const ready = await worker.fetch(new Request('https://pretty-md.example/'), { BUCKET: bucket });
+  assert.equal(ready.status, 200);
+  assert.ok([...bucket.objects.keys()].filter(key => key.startsWith('reader-assets/')).length > 1);
+});
 
 function createRevision(bucket, user, id, etag, extra = {}) {
   return worker.fetch(new Request(`https://pretty-md.example/api/view/${id}/revisions`, {

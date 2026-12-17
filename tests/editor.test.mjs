@@ -269,6 +269,7 @@ test('no-op is byte exact; changing one root preserves other roots and mixed new
 test('table cell edits serialize as GFM and keep surrounding source', async (t) => {
   const s = setup(t, { markdown: '# Keep  spacing\n\n| A | B |\n| --- | --- |\n| old | value |\n\n<!-- keep -->\n' });
   s.editor.load(s.doc);
+  await s.editor.ensureRich();
   const e = s.editor.richEditor(); let position;
   e.state.doc.descendants((node, pos) => { if (node.isText && node.text === 'old') position = pos; });
   e.commands.insertContentAt({ from: position, to: position + 3 }, 'new');
@@ -424,6 +425,64 @@ test('block reordering preserves CRLF, missing final newlines, duplicate heading
   assert.equal(s.editor.draftMarkdown(), beforeDrag);
 });
 
+test('Copy revision prompt saves pending edits, snapshots exact version, copies prompt, and falls back to dialog on clipboard error', async (t) => {
+  const copied = [];
+  const writes = [];
+  const snapshots = [];
+  let clipboardFail = false;
+  const s = setup(t, {
+    clipboard: {
+      writeText: async (text) => {
+        if (clipboardFail) throw new Error('Clipboard denied');
+        copied.push(text);
+      },
+    },
+  });
+  const resource = {
+    uri: '/api/view/a',
+    writable: true,
+    etag: '"v1"',
+    write: async (opts) => { writes.push(opts); return { outcome: 'saved', etag: '"v2"' }; },
+    createRevision: async (opts) => { snapshots.push(opts); return { code: 'pmr_0123456789abcdef0123456789abcdef', filename: 'Notes.md' }; },
+  };
+  s.editor.load(s.doc, resource);
+  assert.equal(s.$('copy-revision-prompt').hidden, false);
+  await s.editor.setMode(true);
+  await s.type('# Reordered plan');
+
+  const prompt = await s.editor.copyRevisionPrompt();
+  assert.deepEqual(writes, [{ text: '# Reordered plan', ifMatch: '"v1"' }]);
+  assert.deepEqual(snapshots, [{ ifMatch: '"v2"' }]);
+  assert.equal(copied.length, 1);
+  assert.equal(prompt, copied[0]);
+  assert.match(prompt, /pmr_0123456789abcdef0123456789abcdef/);
+  assert.match(prompt, /pretty_md_get_revision/);
+  assert.match(prompt, /do not .*start implementation/i);
+  assert.doesNotMatch(s.notices.at(-1), /delivered/i);
+
+  // When clipboard fails, show fallback dialog with exact prompt
+  clipboardFail = true;
+  const fallbackPrompt = await s.editor.copyRevisionPrompt();
+  assert.equal(s.$('revision-prompt-dialog').open, true);
+  assert.equal(s.$('revision-prompt-text').value, fallbackPrompt);
+
+  // Anonymous / non-owner hides revision prompt while keeping copy/download available
+  s.editor.load(s.doc, { uri: '/api/view/a', writable: false, etag: '"v2"', createRevision: async () => ({}) });
+  assert.equal(s.$('copy-revision-prompt').hidden, true);
+});
+
+test('lazy editor and ZIP module load failures degrade gracefully without breaking reading or drafts', async (t) => {
+  const s = setup(t, { loadRich: async () => { throw new Error('Offline chunk'); } });
+  s.editor.load(s.doc);
+  const entered = await s.editor.setMode(true);
+  assert.equal(entered, false);
+  assert.equal(s.editor.isEditing(), false);
+  assert.match(s.notices.at(-1), /Reading, Source, copy, and download remain available/);
+  // Download still works without Tiptap
+  await s.editor.download();
+  assert.equal(s.downloads[0].markdown, '# Saved');
+});
+
 test('moving an unterminated fence closes it at the new boundary without consuming following blocks', async (t) => {
   for (const newline of ['\n', '\r\n']) {
     const markdown = ['# Heading', '', '~~~~js', 'const a = 1;'].join(newline);
@@ -527,50 +586,4 @@ test('recovery clears when the freshly read remote already contains the exact dr
   assert.equal(s.editor.hasConflict(), false);
   assert.equal(s.editor.isDirty(), false);
   assert.equal(s.editor.recovery(), null);
-});
-
-test('Copy revision prompt saves pending edits, snapshots exact version, copies prompt, and falls back to dialog on clipboard error', async (t) => {
-  const copied = [];
-  const writes = [];
-  const snapshots = [];
-  let clipboardFail = false;
-  const s = setup(t, {
-    clipboard: {
-      writeText: async (text) => {
-        if (clipboardFail) throw new Error('Clipboard denied');
-        copied.push(text);
-      },
-    },
-  });
-  const resource = {
-    uri: '/api/view/a',
-    writable: true,
-    etag: '"v1"',
-    write: async (opts) => { writes.push(opts); return { outcome: 'saved', etag: '"v2"' }; },
-    createRevision: async (opts) => { snapshots.push(opts); return { code: 'pmr_0123456789abcdef0123456789abcdef', filename: 'Notes.md' }; },
-  };
-  s.editor.load(s.doc, resource);
-  assert.equal(s.$('copy-revision-prompt').hidden, false);
-  await s.editor.setMode(true);
-  await s.type('# Reordered plan');
-
-  const prompt = await s.editor.copyRevisionPrompt();
-  assert.deepEqual(writes, [{ text: '# Reordered plan', ifMatch: '"v1"' }]);
-  assert.deepEqual(snapshots, [{ ifMatch: '"v2"' }]);
-  assert.equal(copied.length, 1);
-  assert.equal(prompt, copied[0]);
-  assert.match(prompt, /pmr_0123456789abcdef0123456789abcdef/);
-  assert.match(prompt, /pretty_md_get_revision/);
-  assert.match(prompt, /do not .*start implementation/i);
-  assert.doesNotMatch(s.notices.at(-1), /delivered/i);
-
-  // When clipboard fails, show fallback dialog with exact prompt
-  clipboardFail = true;
-  const fallbackPrompt = await s.editor.copyRevisionPrompt();
-  assert.equal(s.$('revision-prompt-dialog').open, true);
-  assert.equal(s.$('revision-prompt-text').value, fallbackPrompt);
-
-  // Anonymous / non-owner hides revision prompt while keeping copy/download available
-  s.editor.load(s.doc, { uri: '/api/view/a', writable: false, etag: '"v2"', createRevision: async () => ({}) });
-  assert.equal(s.$('copy-revision-prompt').hidden, true);
 });

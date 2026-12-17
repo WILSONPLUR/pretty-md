@@ -25,13 +25,17 @@ test('embedded reader relies on host branding and MCP activity retains the suppl
   assert.ok(TOOLS.every(tool => tool.icons?.[0].src === initialized.serverInfo.icons[0].src));
 });
 
-test('standalone logo is a cacheable copy of the supplied image', async () => {
+test('standalone logo refresh preserves immutable v1 and v2 assets for open sessions', async () => {
   const svg = await readFile(new URL('../assets/logo.svg', import.meta.url), 'utf8');
-  const response = await worker.fetch(new Request('https://pretty-md.example/assets/logo-v1.svg'));
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('content-type'), 'image/svg+xml');
-  assert.match(response.headers.get('cache-control'), /immutable/);
-  assert.equal(await response.text(), svg);
+  const legacy = await readFile(new URL('../assets/logo-legacy.svg', import.meta.url), 'utf8');
+  assert.doesNotMatch(svg, /data:image\/png/);
+  for (const path of ['/assets/logo-v3.svg', '/assets/logo-v2.svg', '/assets/logo-v1.svg']) {
+    const response = await worker.fetch(new Request(`https://pretty-md.example${path}`));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/svg+xml');
+    assert.match(response.headers.get('cache-control'), /immutable/);
+    assert.equal(await response.text(), path.endsWith('v3.svg') ? svg : legacy);
+  }
 });
 
 function request(method, params = {}, { authenticated = true, id = 1, body, headers = {} } = {}) {
