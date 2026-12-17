@@ -36,7 +36,7 @@ const server = http.createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const headers = new Headers(req.headers);
     headers.set('oai-authenticated-user-id', 'local-preview');
-    const request = new Request(`http://127.0.0.1:${port}${req.url}`, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+    const request = new Request(`http://127.0.0.1:${server.address().port}${req.url}`, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
     const response = await worker.fetch(request, { BUCKET: bucket }, {});
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
@@ -45,4 +45,4 @@ const server = http.createServer(async (req, res) => {
     res.end(error.message);
   }
 });
-server.listen(port, '127.0.0.1', () => console.log(`Local MCP App test host: http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`Local MCP App test host: http://127.0.0.1:${server.address().port}`));

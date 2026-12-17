@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { readFile, stat, mkdir, cp } from 'node:fs/promises';
+import { readFile, writeFile, stat, mkdir, cp } from 'node:fs/promises';
 import { Script } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 
@@ -110,6 +110,14 @@ await build({
   },
 });
 await mkdir('dist/server', { recursive: true });
+// Test tooling uses the shipped hashes, rather than rebuilding an IIFE that
+// cannot exercise module loading or the production CSP.
+await writeFile('dist/reader-manifest.json', JSON.stringify({
+  entry: entryAssetPath,
+  lazy: Object.fromEntries(Object.entries(standalone.metafile.outputs)
+    .filter(([, output]) => ['src/rich-document.js', 'src/highlighter.js', 'src/zip-export.js'].includes(output.entryPoint))
+    .map(([path, output]) => [output.entryPoint, `/${path}`])),
+}, null, 2));
 await mkdir('dist/.openai', { recursive: true });
 await cp('worker/index.js', 'dist/server/index.js');
 try {
