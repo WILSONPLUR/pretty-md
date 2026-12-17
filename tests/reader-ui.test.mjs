@@ -8,7 +8,7 @@ const [{ outputFiles }, template] = await Promise.all([
   build({ entryPoints: ['src/app.js'], bundle: true, write: false, format: 'iife', define: { __EMBEDDED__: 'false' } }),
   readFile(new URL('../src/reader.html', import.meta.url), 'utf8'),
 ]);
-const html = template.replace('/* APP_SCRIPT */', () => outputFiles[0].text.replace(/<\/script/gi, '<\\/script'));
+const html = template.replace('<!-- APP_SCRIPT_TAG -->', () => `<script>${outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
 
 function reader(t, { drawer = false, dark = false, standalone } = {}) {
   const media = new Map();
@@ -19,6 +19,8 @@ function reader(t, { drawer = false, dark = false, standalone } = {}) {
     pretendToBeVisual: true,
     beforeParse(window) {
       window.TextEncoder = TextEncoder;
+      window.Range.prototype.getClientRects = () => [];
+      window.Range.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0 });
       if (standalone) {
         window.fetch = async (uri, options) => {
           requests.push({ uri, options });
@@ -68,6 +70,7 @@ test('standalone link readers edit and download copies using server-provided sav
     await new Promise(resolve => window.setTimeout(resolve, 30));
     assert.equal($('edit-toggle').disabled, false);
     $('edit-toggle').click();
+    await new Promise(resolve => window.setTimeout(resolve, 30));
     $('inline-editor').querySelector('h1').firstChild.textContent = 'Edited copy';
     await new Promise(resolve => window.setTimeout(resolve, 30));
     $('edit-save').click();
@@ -206,6 +209,7 @@ test('toolbar has Search, Edit, More and edits stay visible in Read and Source',
   assert.equal($('type-toggle').parentElement, $('more-menu'));
   open('# Saved\n\nOriginal body.\n\n- [ ] Task\n\n| A | B |\n| --- | --- |\n| x | y |');
   $('edit-toggle').click();
+  await new Promise(resolve => window.setTimeout(resolve, 30));
   assert.equal($('scroll-area').hidden, false);
   assert.equal($('inline-editor').hidden, false);
   const heading = $('inline-editor').querySelector('h1');

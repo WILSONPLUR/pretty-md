@@ -1,19 +1,15 @@
-import hljs from 'highlight.js/lib/core';
-import javascript from 'highlight.js/lib/languages/javascript';
-import typescript from 'highlight.js/lib/languages/typescript';
-import python from 'highlight.js/lib/languages/python';
-import json from 'highlight.js/lib/languages/json';
-import bash from 'highlight.js/lib/languages/bash';
-import yaml from 'highlight.js/lib/languages/yaml';
-import css from 'highlight.js/lib/languages/css';
-import xml from 'highlight.js/lib/languages/xml';
-import sql from 'highlight.js/lib/languages/sql';
-import dart from 'highlight.js/lib/languages/dart';
-import diff from 'highlight.js/lib/languages/diff';
 import { renderMarkdown, validateMarkdown, safeFileName, MAX_BYTES } from './markdown.js';
 import { createEditor } from './editor.js';
 
-for (const [name, language] of Object.entries({ javascript, typescript, python, json, bash, yaml, css, xml, sql, dart, diff })) hljs.registerLanguage(name, language);
+const SUPPORTED_LANGUAGES = new Set([
+  'javascript', 'js', 'mjs', 'cjs', 'jsx',
+  'typescript', 'ts', 'mts', 'cts', 'tsx',
+  'python', 'py', 'json', 'jsonc',
+  'bash', 'sh', 'shell', 'zsh',
+  'yaml', 'yml', 'css', 'xml', 'html', 'htm', 'xhtml', 'svg',
+  'sql', 'dart', 'diff', 'patch',
+]);
+
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const scroller = $('scroll-area');
@@ -30,6 +26,7 @@ let toastTimeout;
 let searchTimeout;
 let loadVersion = 0;
 let highlightGeneration = 0;
+let highlighterPromise = null;
 let connected = false;
 let pendingHostFile;
 let hostResourceUri;
@@ -52,7 +49,10 @@ try {
 } catch {}
 
 const editor = createEditor({
-  window, toast, detach: detachResource, download: downloadDocument,
+  window,
+  toast,
+  detach: detachResource,
+  download: downloadDocument,
   onCommit: (document) => openDocument(document, true),
   onDraft: (document) => {
     current = { ...document };
@@ -69,13 +69,17 @@ const editor = createEditor({
     $('source').hidden = true;
     $('source-label').hidden = true;
     if (editing) {
-      closeSearch(); closeToc();
-      closePopover('preferences', 'type-toggle'); closePopover('more-menu', 'more-toggle');
+      closeSearch();
+      closeToc();
+      closePopover('preferences', 'type-toggle');
+      closePopover('more-menu', 'more-toggle');
       root.dataset.view = 'edit';
       $('toc-toggle').disabled = true;
       $('reading-progress').hidden = true;
       for (const id of ['read-tab', 'source-tab']) { $(id).classList.remove('selected'); $(id).setAttribute('aria-pressed', 'false'); }
-    } else setView(sourceMode, true);
+    } else {
+      setView(sourceMode, true);
+    }
   },
 });
 
@@ -123,8 +127,10 @@ async function copyText(text, message = 'Copied') {
   try {
     await navigator.clipboard.writeText(text);
     toast(message);
+    return true;
   } catch {
     toast('Copy is unavailable in this host. Use Source to select text, or download the Markdown.');
+    return false;
   }
 }
 function decorateDocument() {
@@ -134,7 +140,9 @@ function decorateDocument() {
     if (!code) continue;
     const raw = code.textContent;
     const language = Array.from(code.classList).find((name) => name.startsWith('language-'))?.slice(9) || 'text';
-    if (raw.length < 30000 && hljs.getLanguage(language)) highlights.push({ code, raw, language });
+    if (raw.length < 30000 && SUPPORTED_LANGUAGES.has(language.toLowerCase())) {
+      highlights.push({ code, raw, language });
+    }
     const shell = document.createElement('div');
     shell.className = 'code-block';
     const bar = document.createElement('div');
@@ -162,14 +170,40 @@ function decorateDocument() {
   }
   return highlights;
 }
-function highlightLater(highlights, generation, index = 0) {
-  if (generation !== highlightGeneration) return;
-  const started = performance.now();
-  while (index < highlights.length && performance.now() - started < 8) {
-    const { code, raw, language } = highlights[index++];
-    if (code.isConnected) code.innerHTML = hljs.highlight(raw, { language, ignoreIllegals: true }).value;
+function loadHighlighter() {
+  if (!highlighterPromise) {
+    highlighterPromise = import('./highlighter.js').catch((error) => {
+      highlighterPromise = null;
+      throw error;
+    });
   }
-  if (index < highlights.length) setTimeout(() => highlightLater(highlights, generation, index), 0);
+  return highlighterPromise;
+}
+async function highlightLater(highlights, generation) {
+  if (!highlights.length || generation !== highlightGeneration) return;
+  let highlighter;
+  try {
+    highlighter = await loadHighlighter();
+    if (generation !== highlightGeneration) return;
+    await highlighter.ensureLanguages(highlights.map((item) => item.language));
+  } catch {
+    // Reading and code copy remain fully usable if syntax highlighting fails to load.
+    return;
+  }
+  if (generation !== highlightGeneration) return;
+  let index = 0;
+  function step() {
+    if (generation !== highlightGeneration) return;
+    const started = performance.now();
+    while (index < highlights.length && performance.now() - started < 8) {
+      const { code, raw, language } = highlights[index++];
+      if (!code.isConnected) continue;
+      const html = highlighter.highlightCode(raw, language);
+      if (html !== null) code.innerHTML = html;
+    }
+    if (index < highlights.length) setTimeout(step, 0);
+  }
+  step();
 }
 function updateTableHints() {
   for (const shell of document.querySelectorAll('.table-shell')) {
@@ -239,7 +273,11 @@ function openDocument({ markdown, filename = 'Untitled.md', exported = false, as
   sourceMode = previousMode;
   setView(previousMode, true);
   updateSearch(false);
-  requestAnimationFrame(() => { updateTableHints(); updateProgress(); setTimeout(() => highlightLater(highlights, generation), 0); });
+  requestAnimationFrame(() => {
+    updateTableHints();
+    updateProgress();
+    if (highlights.length) setTimeout(() => highlightLater(highlights, generation), 0);
+  });
 }
 function setView(isSource, restorePosition = false) {
   if (editor.isEditing()) { editor.setMode(false); if (editor.isEditing()) return; }
@@ -457,22 +495,26 @@ $('copy-markdown').addEventListener('click', () => {
   closePopover('more-menu', 'more-toggle', true);
   if (current) copyText(current.markdown, 'Markdown copied');
 });
+$('menu-copy-revision')?.addEventListener('click', () => {
+  closePopover('more-menu', 'more-toggle', true);
+  editor.copyRevisionPrompt();
+});
 async function downloadDocument(document) {
-    const mimeType = document.mimeType || 'text/markdown';
-    const bytes = document.bytes;
-    let blob;
-    if (bytes) { let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte); blob = btoa(binary); }
-    if (connected && app.getHostCapabilities()?.downloadFile) {
-      const result = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${encodeURIComponent(document.filename)}`, mimeType, ...(bytes ? { blob } : { text: document.markdown }) } }] });
-      if (result?.isError) throw new Error('The host could not download this file.');
-      return;
-    }
-    const url = URL.createObjectURL(new Blob([bytes || document.markdown], { type: mimeType }));
-    const anchor = window.document.createElement('a');
-    anchor.href = url;
-    anchor.download = document.filename;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  const mimeType = document.mimeType || 'text/markdown';
+  const bytes = document.bytes;
+  let blob;
+  if (bytes) { let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte); blob = btoa(binary); }
+  if (connected && app.getHostCapabilities()?.downloadFile) {
+    const result = await app.downloadFile({ contents: [{ type: 'resource', resource: { uri: `file:///${encodeURIComponent(document.filename)}`, mimeType, ...(bytes ? { blob } : { text: document.markdown }) } }] });
+    if (result?.isError) throw new Error('The host could not download this file.');
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([bytes || document.markdown], { type: mimeType }));
+  const anchor = window.document.createElement('a');
+  anchor.href = url;
+  anchor.download = document.filename;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 $('download').addEventListener('click', async () => {
   closePopover('more-menu', 'more-toggle', true);
@@ -536,7 +578,7 @@ document.addEventListener('click', (event) => {
     let id;
     try { id = decodeURIComponent(anchor.getAttribute('href').slice(1)); } catch { return; }
     const target = document.getElementById(id);
-    if (target && ($('document').contains(target) || $('edit-preview').contains(target))) target.scrollIntoView({ block: 'start' });
+    if (target && ($('document').contains(target) || $('edit-preview')?.contains(target))) target.scrollIntoView({ block: 'start' });
   } else if (connected && app.getHostCapabilities()?.openLinks) {
     event.preventDefault();
     app.openLink({ url: anchor.href }).catch(() => toast('This host could not open the link.'));
@@ -569,24 +611,25 @@ window.addEventListener('resize', () => { updateTableHints(); updateProgress(); 
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => applyPreferences());
 
 async function readHostDocument(file) {
-    const result = await extensions.resources.read({ uri: file.resourceUri, representation: 'text' });
-    const content = result.contents[0];
-    if (!content) throw new Error('The host returned no file content.');
-    let markdown;
-    if ('text' in content) markdown = content.text;
-    else if ('blob' in content) {
-      if (content.blob.length > MAX_BYTES * 1.4) throw new Error('Open a Markdown file smaller than 2 MB.');
-      markdown = new TextDecoder().decode(Uint8Array.from(atob(content.blob), (char) => char.charCodeAt(0)));
-    } else throw new Error('The host returned unsupported file content.');
-    validateMarkdown(markdown);
-    return {
-      document: { markdown, filename: safeFileName(file.name) },
-      resource: {
-        uri: file.resourceUri, ...content.openaiMetadata,
-        read: () => readHostDocument(file),
-        write: (options) => extensions.resources.write(file.resourceUri, options),
-      },
-    };
+  const result = await extensions.resources.read({ uri: file.resourceUri, representation: 'text' });
+  const content = result.contents[0];
+  if (!content) throw new Error('The host returned no file content.');
+  let markdown;
+  if ('text' in content) markdown = content.text;
+  else if ('blob' in content) {
+    if (content.blob.length > MAX_BYTES * 1.4) throw new Error('Open a Markdown file smaller than 2 MB.');
+    markdown = new TextDecoder().decode(Uint8Array.from(atob(content.blob), (char) => char.charCodeAt(0)));
+  } else throw new Error('The host returned unsupported file content.');
+  validateMarkdown(markdown);
+  return {
+    document: { markdown, filename: safeFileName(file.name) },
+    resource: {
+      uri: file.resourceUri,
+      ...content.openaiMetadata,
+      read: () => readHostDocument(file),
+      write: (options) => extensions.resources.write(file.resourceUri, options),
+    },
+  };
 }
 async function loadHostFile(file, preserve = false) {
   if (!connected) { pendingHostFile = file; return; }
@@ -634,25 +677,63 @@ function receiveDocument(data) {
 }
 applyPreferences();
 closeToc();
+
+function makeStandaloneResource(uri, data, etag) {
+  return {
+    uri,
+    writable: data.canWrite === true,
+    signInUrl: data.signInUrl ?? null,
+    etag,
+    read: readStandaloneDocument,
+    async write({ text, ifMatch }) {
+      const result = await fetch(uri, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'text/markdown;charset=utf-8', 'if-match': ifMatch, 'x-document-version': ifMatch },
+        body: text,
+      });
+      const body = await result.json();
+      if (!result.ok && !['conflict', 'too-large'].includes(body.outcome)) throw new Error(body.error || 'Unable to save this document.');
+      return body;
+    },
+    async createRevision({ ifMatch }) {
+      const result = await fetch(`${uri}/revisions`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'if-match': ifMatch, 'x-document-version': ifMatch },
+      });
+      const body = await result.json();
+      if (!result.ok && body.outcome !== 'conflict') throw new Error(body.error || 'Unable to create revision snapshot.');
+      return body;
+    },
+  };
+}
 async function readStandaloneDocument() {
   const uri = `/api/view/${standaloneViewId}`;
   const response = await fetch(uri, { credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new Error(response.status === 404 ? 'This document is unavailable or expired.' : 'Unable to load this document.');
   const document = await response.json();
-  return { document, resource: {
-    uri, writable: document.canWrite === true, signInUrl: document.signInUrl,
-    etag: response.headers.get('x-document-version') || response.headers.get('etag'), read: readStandaloneDocument,
-    async write({ text, ifMatch }) {
-      const result = await fetch(uri, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'text/markdown;charset=utf-8', 'if-match': ifMatch, 'x-document-version': ifMatch }, body: text });
-      const data = await result.json();
-      if (!result.ok && !['conflict', 'too-large'].includes(data.outcome)) throw new Error(data.error || 'Unable to save this document.');
-      return data;
-    },
-  } };
+  const etag = response.headers.get('x-document-version') || response.headers.get('etag');
+  return { document, resource: makeStandaloneResource(uri, document, etag) };
+}
+function readInlineStandaloneDocument() {
+  const el = $('initial-document');
+  if (!el) return null;
+  try {
+    const data = JSON.parse(el.textContent || '');
+    el.remove();
+    if (!data || data.id !== standaloneViewId || typeof data.markdown !== 'string') return null;
+    const uri = `/api/view/${standaloneViewId}`;
+    const document = { filename: data.filename, markdown: data.markdown };
+    return { document, resource: makeStandaloneResource(uri, data, data.version || null) };
+  } catch {
+    return null;
+  }
 }
 async function loadStandaloneView() {
   try {
-    const { document, resource } = await readStandaloneDocument();
+    const inline = readInlineStandaloneDocument();
+    const { document, resource } = inline || await readStandaloneDocument();
     openDocument(document);
     editor.load(current, resource);
   } catch (error) {
@@ -660,9 +741,10 @@ async function loadStandaloneView() {
     $('reader-empty').querySelector('p').textContent = error.message;
   }
 }
+
 if (__EMBEDDED__) {
   Promise.all([import('@modelcontextprotocol/ext-apps'), import('@openai/mcp-extensions/app')]).then(async ([host, openai]) => {
-    app = new host.App({ name: 'pretty-md', version: '0.4.10' }, { availableDisplayModes: ['fullscreen'] });
+    app = new host.App({ name: 'pretty-md', version: '0.4.13' }, { availableDisplayModes: ['fullscreen'] });
     extensions = new openai.OpenAIExtensions(app);
     app.ontoolresult = (result) => receiveDocument(result.structuredContent);
     app.ontoolinput = ({ arguments: args }) => {
@@ -686,8 +768,19 @@ if (__EMBEDDED__) {
     }
   }).catch(() => toast('Unable to connect to the reader host. Reopen pretty-md in your chat.'));
 } else if (standaloneViewId) {
-  $('reader-empty').querySelector('p').textContent = 'Loading your document…';
-  loadStandaloneView();
+  const inline = readInlineStandaloneDocument();
+  if (inline) {
+    try {
+      openDocument(inline.document);
+      editor.load(current, inline.resource);
+    } catch (error) {
+      toast(error.message);
+      $('reader-empty').querySelector('p').textContent = error.message;
+    }
+  } else {
+    $('reader-empty').querySelector('p').textContent = 'Loading your document…';
+    loadStandaloneView();
+  }
 }
 // Host-backed recovery waits for a fresh resource read to establish write access.
 if (!standaloneViewId) {

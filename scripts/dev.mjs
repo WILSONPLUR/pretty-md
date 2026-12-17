@@ -15,8 +15,12 @@ const bucket = {
     return document && { etag: document.etag, customMetadata: document.customMetadata, text: async () => document.markdown };
   },
   async delete(key) { documents.delete(key); },
-  async list() {
-    return { objects: Array.from(documents, ([key, value]) => ({ key, customMetadata: value.customMetadata })), truncated: false };
+  async list({ prefix = '', limit = 1000, cursor } = {}) {
+    const matching = [...documents].filter(([key]) => key.startsWith(prefix) && (!cursor || key > cursor)).sort(([a], [b]) => a.localeCompare(b));
+    const page = matching.slice(0, limit);
+    const truncated = matching.length > page.length;
+    return { objects: page.map(([key, value]) => ({ key, customMetadata: value.customMetadata })), truncated,
+      ...(truncated ? { cursor: page.at(-1)[0] } : {}) };
   },
 };
 const server = http.createServer(async (req, res) => {
@@ -32,7 +36,7 @@ const server = http.createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const headers = new Headers(req.headers);
     headers.set('oai-authenticated-user-id', 'local-preview');
-    const request = new Request(`http://127.0.0.1:${port}${req.url}`, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+    const request = new Request(`http://127.0.0.1:${server.address().port}${req.url}`, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
     const response = await worker.fetch(request, { BUCKET: bucket }, {});
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
@@ -41,4 +45,4 @@ const server = http.createServer(async (req, res) => {
     res.end(error.message);
   }
 });
-server.listen(port, '127.0.0.1', () => console.log(`Local MCP App test host: http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`Local MCP App test host: http://127.0.0.1:${server.address().port}`));

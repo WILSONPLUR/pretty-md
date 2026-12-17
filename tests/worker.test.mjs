@@ -15,10 +15,11 @@ function request(method, params = {}, { authenticated = true, id = 1, body, head
 
 test('discovery advertises the reader UI and keeps the current and legacy MCP contracts', async () => {
   const payload = await (await request('tools/list', {}, { authenticated: false })).json();
-  assert.deepEqual(payload.result.tools.map((tool) => tool.name), ['pretty_md_render', 'pretty_md_chat', 'pretty_md_open', 'pretty_md_file']);
+  assert.deepEqual(payload.result.tools.map((tool) => tool.name), ['pretty_md_render', 'pretty_md_chat', 'pretty_md_open', 'pretty_md_file', 'pretty_md_get_revision']);
   assert.equal(TOOLS[0]._meta, undefined, 'generated content must not attach a second, embedded reader');
   assert.equal(payload.result.tools[0]._meta, undefined);
   assert.equal(TOOLS[2]._meta.ui.resourceUri, 'ui://pretty-md/reader-v2');
+  assert.equal(TOOLS[4].annotations.readOnlyHint, true);
   for (const version of ['2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28']) {
     const { result } = await (await request('initialize', { protocolVersion: version })).json();
     assert.equal(result.protocolVersion, version);
@@ -144,8 +145,8 @@ test('public homepage opens the file and paste reader with a nonce-protected res
   const html = await response.text();
   assert.match(html, /Choose file/);
   assert.match(html, /Paste Markdown/);
-  const nonce = response.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)'/)[1];
-  assert.ok(html.includes(`<script nonce="${nonce}">`));
+  const nonce = response.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)' 'self'/)[1];
+  assert.match(html, new RegExp(`<script type="module" nonce="${nonce}" src="/assets/app-[A-Za-z0-9]+\\.js"></script>`));
   assert.ok(html.includes(`<style nonce="${nonce}">`));
   const head = await worker.fetch(new Request('https://pretty-md.example/', { method: 'HEAD' }));
   assert.equal(head.status, 200);

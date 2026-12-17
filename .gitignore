@@ -6,3 +6,5 @@ output/
 !.env.example
 .openai/hosting.json
 .DS_Store
+.context/
+.playwright-cli/
