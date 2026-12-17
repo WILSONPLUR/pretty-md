@@ -35,7 +35,7 @@
     <div id="toc-backdrop" class="backdrop" aria-hidden="true" hidden></div>
     <main class="main-panel" id="main-panel">
       <div class="draft-notice" id="draft-notice" role="status" hidden></div>
-      <div class="editor-toolbar" id="save-toolbar" aria-label="Save changes" hidden><span id="edit-status" role="status">Markdown editor</span><div><button class="secondary-button" id="edit-discard">Discard</button><button class="primary-button" id="edit-save">Save changes</button></div></div>
+      <div class="editor-toolbar" id="save-toolbar" aria-label="Save changes" hidden><span id="edit-status" role="status">Markdown editor</span><div><button class="secondary-button" id="edit-discard">Discard</button><button class="secondary-button" id="copy-revision-prompt" hidden>Copy revision prompt</button><button class="primary-button" id="edit-save">Save changes</button></div></div>
         <p class="editor-message" id="edit-error" role="status" hidden></p>
         <p class="editor-message" id="recovery-error" role="status" hidden></p>
       <section class="editor" id="editor" aria-label="Edit Markdown" hidden>
@@ -89,6 +89,7 @@
     <button id="paste-open" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM8 12h8m-8 4h6"/></svg>Paste Markdown</button>
     <div class="menu-divider" role="separator"></div>
     <button id="copy-markdown" role="menuitem" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>Copy Markdown</button>
+    <button id="menu-copy-revision" role="menuitem" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Copy revision prompt</button>
     <button id="download" role="menuitem" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Download original</button>
   </div>
   <input type="file" id="file-input" accept=".md,.markdown,.mdown,.mkd,text/markdown,text/plain" hidden>
@@ -117,6 +118,13 @@
     <p id="save-error" role="status" hidden></p>
     <p id="save-signin" hidden><a id="save-signin-link" target="_top">Sign in to save original</a></p>
     <div class="save-actions"><button class="secondary-button" id="conflict-reload" hidden>Reload latest</button><button class="secondary-button" id="save-copy">Save as copy</button><button class="primary-button" id="conflict-overwrite" hidden>Overwrite with my draft</button><button class="primary-button" id="save-original">Save original</button></div>
+  </dialog>
+  <dialog id="revision-prompt-dialog" aria-labelledby="revision-prompt-title">
+    <div class="dialog-heading"><h2 id="revision-prompt-title">Revision prompt</h2><button class="icon-button" id="revision-prompt-close" aria-label="Close revision prompt">×</button></div>
+    <p id="revision-prompt-help">Copy this prompt and paste it into your Codex chat to receive a revised Plan card and matching reader link.</p>
+    <label for="revision-prompt-text">Prompt to paste in Codex</label>
+    <textarea id="revision-prompt-text" readonly spellcheck="false"></textarea>
+    <div class="save-actions"><button class="primary-button" id="revision-prompt-done" type="button">Done</button></div>
   </dialog>
   <script>/* APP_SCRIPT */</script>
 </body>

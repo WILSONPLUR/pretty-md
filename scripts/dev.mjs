@@ -15,8 +15,12 @@ const bucket = {
     return document && { etag: document.etag, customMetadata: document.customMetadata, text: async () => document.markdown };
   },
   async delete(key) { documents.delete(key); },
-  async list() {
-    return { objects: Array.from(documents, ([key, value]) => ({ key, customMetadata: value.customMetadata })), truncated: false };
+  async list({ prefix = '', limit = 1000, cursor } = {}) {
+    const matching = [...documents].filter(([key]) => key.startsWith(prefix) && (!cursor || key > cursor)).sort(([a], [b]) => a.localeCompare(b));
+    const page = matching.slice(0, limit);
+    const truncated = matching.length > page.length;
+    return { objects: page.map(([key, value]) => ({ key, customMetadata: value.customMetadata })), truncated,
+      ...(truncated ? { cursor: page.at(-1)[0] } : {}) };
   },
 };
 const server = http.createServer(async (req, res) => {

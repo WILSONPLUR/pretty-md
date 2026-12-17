@@ -15,10 +15,11 @@ function request(method, params = {}, { authenticated = true, id = 1, body, head
 
 test('discovery advertises the reader UI and keeps the current and legacy MCP contracts', async () => {
   const payload = await (await request('tools/list', {}, { authenticated: false })).json();
-  assert.deepEqual(payload.result.tools.map((tool) => tool.name), ['pretty_md_render', 'pretty_md_chat', 'pretty_md_open', 'pretty_md_file']);
+  assert.deepEqual(payload.result.tools.map((tool) => tool.name), ['pretty_md_render', 'pretty_md_chat', 'pretty_md_open', 'pretty_md_file', 'pretty_md_get_revision']);
   assert.equal(TOOLS[0]._meta, undefined, 'generated content must not attach a second, embedded reader');
   assert.equal(payload.result.tools[0]._meta, undefined);
   assert.equal(TOOLS[2]._meta.ui.resourceUri, 'ui://pretty-md/reader-v2');
+  assert.equal(TOOLS[4].annotations.readOnlyHint, true);
   for (const version of ['2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28']) {
     const { result } = await (await request('initialize', { protocolVersion: version })).json();
     assert.equal(result.protocolVersion, version);

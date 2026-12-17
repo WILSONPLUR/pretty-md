@@ -387,3 +387,31 @@ test('Plan-mode prose plans do not require bullet points', () => {
 test('Plan-mode clarification questions with headings are not completed plans', () => {
   assert.equal(completedPlan('# Questions\n\n## Hosting\n\nWhich host should I use?\n\n## Access\n\nWho needs access?', 'plan'), null);
 });
+
+test('revision prompt workflow guides exact lookup without implementation and requires fresh render receipt', async () => {
+  const { cwd, data } = await planFixture();
+  const promptResult = await runHook('prompt', cwd, data, { permission_mode: 'plan' });
+  const context = JSON.parse(promptResult.stdout).hookSpecificOutput.additionalContext;
+  assert.match(context, /pretty_md_get_revision/);
+  assert.match(context, /never substitute a later draft/i);
+  assert.match(context, /Do not implement/i);
+
+  const skill = await readFile(join(root, 'skills', 'pretty-md', 'SKILL.md'), 'utf8');
+  const planSkill = await readFile(join(root, 'skills', 'plan-reader', 'SKILL.md'), 'utf8');
+  assert.match(skill, /pretty_md_get_revision/);
+  assert.match(planSkill, /pretty_md_get_revision/);
+
+  await renderPlan({ cwd, data }, planText);
+  const reorderedPlan = '# Reader delivery plan\n\n## Verification\n\n- Test mobile delivery.\n\n## Changes\n\n1. Track completed plans.\n2. Attach the reader link.';
+  const revisedMessage = `<proposed_plan>\n${reorderedPlan}\n</proposed_plan>\n\n[Open in Pretty MD](${planUrl})`;
+  const blocked = await runHook('stop', cwd, data, { last_assistant_message: revisedMessage });
+  assert.equal(JSON.parse(blocked.stdout).decision, 'block', 'revised plan from revision prompt must not reuse old plan receipt');
+  assert.doesNotMatch(JSON.parse(blocked.stdout).reason, /Reuse/);
+
+  const freshUrl = 'https://pretty-md.yourshows12.chatgpt.site/view/fedcba9876543210fedcba9876543210';
+  await renderPlan({ cwd, data }, reorderedPlan, { structuredContent: { viewUrl: freshUrl } });
+  const ok = await runHook('stop', cwd, data, {
+    last_assistant_message: `<proposed_plan>\n${reorderedPlan}\n</proposed_plan>\n\n[Open in Pretty MD](${freshUrl})\n\nReader link expires in 24 hours.`,
+  });
+  assert.equal(ok.stdout, '');
+});

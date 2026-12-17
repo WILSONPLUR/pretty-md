@@ -90,7 +90,7 @@ test('discovery works without exposing private document data, and metadata match
   const response = await request('tools/list', {}, { authenticated: false });
   assert.equal(response.status, 200);
   const payload = await response.json();
-  assert.equal(payload.result.tools.length, 4);
+  assert.equal(payload.result.tools.length, 5);
   for (const tool of TOOLS) if (tool._meta?.['openai/ui']) assert.equal(OpenAIUiToolMetadataSchema.safeParse(tool._meta['openai/ui']).success, true);
   const resource = (await (await request('resources/read', { uri: 'ui://pretty-md/reader-v2' })).json()).result.contents[0];
   assert.equal(resource.mimeType, 'text/html;profile=mcp-app');

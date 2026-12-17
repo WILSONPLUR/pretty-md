@@ -528,3 +528,49 @@ test('recovery clears when the freshly read remote already contains the exact dr
   assert.equal(s.editor.isDirty(), false);
   assert.equal(s.editor.recovery(), null);
 });
+
+test('Copy revision prompt saves pending edits, snapshots exact version, copies prompt, and falls back to dialog on clipboard error', async (t) => {
+  const copied = [];
+  const writes = [];
+  const snapshots = [];
+  let clipboardFail = false;
+  const s = setup(t, {
+    clipboard: {
+      writeText: async (text) => {
+        if (clipboardFail) throw new Error('Clipboard denied');
+        copied.push(text);
+      },
+    },
+  });
+  const resource = {
+    uri: '/api/view/a',
+    writable: true,
+    etag: '"v1"',
+    write: async (opts) => { writes.push(opts); return { outcome: 'saved', etag: '"v2"' }; },
+    createRevision: async (opts) => { snapshots.push(opts); return { code: 'pmr_0123456789abcdef0123456789abcdef', filename: 'Notes.md' }; },
+  };
+  s.editor.load(s.doc, resource);
+  assert.equal(s.$('copy-revision-prompt').hidden, false);
+  await s.editor.setMode(true);
+  await s.type('# Reordered plan');
+
+  const prompt = await s.editor.copyRevisionPrompt();
+  assert.deepEqual(writes, [{ text: '# Reordered plan', ifMatch: '"v1"' }]);
+  assert.deepEqual(snapshots, [{ ifMatch: '"v2"' }]);
+  assert.equal(copied.length, 1);
+  assert.equal(prompt, copied[0]);
+  assert.match(prompt, /pmr_0123456789abcdef0123456789abcdef/);
+  assert.match(prompt, /pretty_md_get_revision/);
+  assert.match(prompt, /do not .*start implementation/i);
+  assert.doesNotMatch(s.notices.at(-1), /delivered/i);
+
+  // When clipboard fails, show fallback dialog with exact prompt
+  clipboardFail = true;
+  const fallbackPrompt = await s.editor.copyRevisionPrompt();
+  assert.equal(s.$('revision-prompt-dialog').open, true);
+  assert.equal(s.$('revision-prompt-text').value, fallbackPrompt);
+
+  // Anonymous / non-owner hides revision prompt while keeping copy/download available
+  s.editor.load(s.doc, { uri: '/api/view/a', writable: false, etag: '"v2"', createRevision: async () => ({}) });
+  assert.equal(s.$('copy-revision-prompt').hidden, true);
+});

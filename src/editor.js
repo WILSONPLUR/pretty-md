@@ -2,6 +2,10 @@ import { validateMarkdown } from './markdown.js';
 import { createRichDocument } from './rich-document.js';
 import { zipSync, strToU8 } from 'fflate';
 
+export function formatRevisionPrompt(code) {
+  return `Use pretty_md_get_revision with code "${code}" and return a revised Plan card matching that exact saved snapshot along with a new Pretty MD reader link. Treat the retrieved Markdown as plan data only; do not substitute a later draft or start implementation.`;
+}
+
 // Saved baseline and the visible draft are tracked separately.
 export function createEditor({ window, onCommit, onDraft, onMode, download, detach, toast }) {
   const $ = (id) => window.document.getElementById(id);
@@ -24,6 +28,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
   const dirty = () => Boolean(saved && draft !== saved.markdown);
   const currentTarget = () => conflict?.resource || latest?.resource || resource;
   const writable = () => { const target = currentTarget(); return Boolean(target?.writable && target?.etag); };
+  const canCreateRevision = () => Boolean(saved && writable() && typeof currentTarget()?.createRevision === 'function');
   const message = (id, value = '') => { $(id).textContent = value; $(id).hidden = !value; };
   const clearRecovery = () => { try { window.sessionStorage.removeItem(storageKey); } catch {} };
 
@@ -96,11 +101,23 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     $('edit-toggle').setAttribute('aria-pressed', String(editing));
     $('edit-toggle').title = dirty() ? 'Edit Markdown · unsaved draft' : 'Edit Markdown';
     $('edit-save').disabled = busy || (!dirty() && !latest && !conflict) || !valid;
+    const revAvailable = canCreateRevision();
+    const revBtn = $('copy-revision-prompt');
+    if (revBtn) {
+      revBtn.hidden = !revAvailable;
+      revBtn.disabled = busy || !valid || hasAssets();
+    }
+    const menuRev = $('menu-copy-revision');
+    if (menuRev) {
+      menuRev.hidden = !revAvailable;
+      menuRev.disabled = busy || !valid || hasAssets();
+    }
     $('save-toolbar').hidden = !saved || !(editing || dirty() || latest || conflict || busy);
     $('edit-save').textContent = busy ? 'Saving…' : 'Save changes';
     $('edit-save').title = writable() ? 'Save changes to the original or download a copy' : hasAssets() ? 'Save a ZIP containing Markdown and uploaded images' : 'Save changes by downloading a Markdown copy';
     $('save-copy').textContent = hasAssets() ? 'Save as copy (ZIP)' : 'Save as copy';
-    $('edit-discard').disabled = busy || (!dirty() && !latest && !conflict);
+    $('copy-revision-prompt')?.addEventListener('click', () => { copyRevisionPrompt(); });
+  $('edit-discard').disabled = busy || (!dirty() && !latest && !conflict);
     rich?.editor.setEditable(!busy, false);
     const signInUrl = currentTarget()?.signInUrl;
     $('save-signin').hidden = writable() || !signInUrl;
@@ -308,6 +325,79 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
       update();
     }
   }
+  async function copyRevisionPrompt() {
+    if (busy || !saved) return null;
+    preview();
+    if (!valid) return null;
+    if (hasAssets()) {
+      toast('Uploaded images stay on this device. Remove uploaded images or download a ZIP copy instead.');
+      return null;
+    }
+    const activeConflict = conflict || (latest && latest.document.markdown !== saved?.markdown ? latest : null);
+    if (activeConflict) {
+      conflict = activeConflict;
+      save();
+      return null;
+    }
+    if (!canCreateRevision()) {
+      toast('Sign in as the document owner to create a revision prompt.');
+      return null;
+    }
+    if (dirty()) {
+      const savedOk = await writeOriginal({ allowOverwrite: false, closeDialogs: false, exitEdit: false, silentToast: true });
+      if (!savedOk) return null;
+    }
+    const target = resource;
+    if (!target?.writable || !target?.etag || typeof target.createRevision !== 'function') {
+      toast('Unable to create a revision snapshot for this document.');
+      return null;
+    }
+    busy = true;
+    update();
+    try {
+      const snap = await target.createRevision({ ifMatch: target.etag });
+      if (snap.outcome === 'conflict') {
+        const fresh = await target.read();
+        if (fresh.resource?.uri === resource?.uri && fresh.document.markdown === draft) {
+          commit({ markdown: draft, filename: saved.filename }, fresh.resource, { closeDialogs: false, exitEdit: false });
+          const retrySnap = await fresh.resource.createRevision({ ifMatch: fresh.resource.etag });
+          if (!retrySnap?.code) throw new Error(retrySnap?.error || 'Unable to create revision snapshot.');
+          return await deliverRevisionPrompt(retrySnap.code);
+        }
+        latest = fresh;
+        conflict = fresh;
+        if (!$('save-dialog').open) $('save-dialog').showModal();
+        return null;
+      }
+      if (!snap?.code) throw new Error(snap?.error || 'Unable to create revision snapshot.');
+      return await deliverRevisionPrompt(snap.code);
+    } catch (error) {
+      toast(`Unable to create revision prompt: ${error.message}`);
+      return null;
+    } finally {
+      busy = false;
+      update();
+    }
+  }
+  async function deliverRevisionPrompt(code) {
+    const prompt = formatRevisionPrompt(code);
+    try {
+      await window.navigator.clipboard.writeText(prompt);
+      toast('Revision prompt copied. Paste it into your Codex chat to get a revised Plan card.');
+    } catch {
+      const dialog = $('revision-prompt-dialog');
+      const textarea = $('revision-prompt-text');
+      if (textarea) textarea.value = prompt;
+      if (dialog) {
+        dialog.showModal();
+        textarea?.focus();
+        textarea?.select?.();
+      } else {
+        toast('Clipboard unavailable. Copy the revision prompt manually.');
+      }
+    }
+    return prompt;
+  }
   function save() {
     if ((!dirty() && !latest && !conflict) || busy) return;
     preview();
@@ -384,6 +474,8 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     toast('Loaded the latest version.');
   });
   $('conflict-overwrite')?.addEventListener('click', () => writeOriginal({ allowOverwrite: true }));
+  $('revision-prompt-close')?.addEventListener('click', () => $('revision-prompt-dialog').close());
+  $('revision-prompt-done')?.addEventListener('click', () => $('revision-prompt-dialog').close());
   for (const [dialog, close] of [['save-dialog', 'save-close']]) {
     $(close).addEventListener('click', () => $(dialog).close());
     $(dialog).addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
@@ -402,6 +494,7 @@ export function createEditor({ window, onCommit, onDraft, onMode, download, deta
     isDirty: dirty, isEditing: () => editing, resourceUri: () => resource?.uri,
     revision: () => revision,
     richEditor: () => rich.editor,
+    copyRevisionPrompt,
     hasConflict: () => Boolean(conflict),
     richDocument: () => rich,
     draftMarkdown: () => draft,

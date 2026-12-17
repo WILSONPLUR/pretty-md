@@ -457,6 +457,10 @@ $('copy-markdown').addEventListener('click', () => {
   closePopover('more-menu', 'more-toggle', true);
   if (current) copyText(current.markdown, 'Markdown copied');
 });
+$('menu-copy-revision')?.addEventListener('click', () => {
+  closePopover('more-menu', 'more-toggle', true);
+  editor.copyRevisionPrompt();
+});
 async function downloadDocument(document) {
     const mimeType = document.mimeType || 'text/markdown';
     const bytes = document.bytes;
@@ -634,21 +638,43 @@ function receiveDocument(data) {
 }
 applyPreferences();
 closeToc();
+function makeStandaloneResource(uri, data, etag) {
+  return {
+    uri,
+    writable: data.canWrite === true,
+    signInUrl: data.signInUrl ?? null,
+    etag,
+    read: readStandaloneDocument,
+    async write({ text, ifMatch }) {
+      const result = await fetch(uri, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'text/markdown;charset=utf-8', 'if-match': ifMatch, 'x-document-version': ifMatch },
+        body: text,
+      });
+      const body = await result.json();
+      if (!result.ok && !['conflict', 'too-large'].includes(body.outcome)) throw new Error(body.error || 'Unable to save this document.');
+      return body;
+    },
+    async createRevision({ ifMatch }) {
+      const result = await fetch(`${uri}/revisions`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'if-match': ifMatch, 'x-document-version': ifMatch },
+      });
+      const body = await result.json();
+      if (!result.ok && body.outcome !== 'conflict') throw new Error(body.error || 'Unable to create revision snapshot.');
+      return body;
+    },
+  };
+}
 async function readStandaloneDocument() {
   const uri = `/api/view/${standaloneViewId}`;
   const response = await fetch(uri, { credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new Error(response.status === 404 ? 'This document is unavailable or expired.' : 'Unable to load this document.');
   const document = await response.json();
-  return { document, resource: {
-    uri, writable: document.canWrite === true, signInUrl: document.signInUrl,
-    etag: response.headers.get('x-document-version') || response.headers.get('etag'), read: readStandaloneDocument,
-    async write({ text, ifMatch }) {
-      const result = await fetch(uri, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'text/markdown;charset=utf-8', 'if-match': ifMatch, 'x-document-version': ifMatch }, body: text });
-      const data = await result.json();
-      if (!result.ok && !['conflict', 'too-large'].includes(data.outcome)) throw new Error(data.error || 'Unable to save this document.');
-      return data;
-    },
-  } };
+  const etag = response.headers.get('x-document-version') || response.headers.get('etag');
+  return { document, resource: makeStandaloneResource(uri, document, etag) };
 }
 async function loadStandaloneView() {
   try {
